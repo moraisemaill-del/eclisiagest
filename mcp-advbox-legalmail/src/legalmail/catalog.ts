@@ -193,7 +193,8 @@ export function validateQuery(
   const provided = Object.entries(input ?? {}).filter(([, value]) => value !== undefined && value !== null);
 
   for (const [name, value] of provided) {
-    if (name === 'api_key') {
+    // Qualquer variação do nome (maiúsculas, `api_key[]`, espaços) é recusada: a chave é só do servidor.
+    if (/^\s*api[_-]?key/i.test(name)) {
       problems.push('`api_key` não deve ser informada: o servidor a injeta automaticamente.');
       continue;
     }

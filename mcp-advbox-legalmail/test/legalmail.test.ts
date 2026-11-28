@@ -80,6 +80,9 @@ describe('LegalMail: catálogo', () => {
     expect(() => validateQuery(detail, { idprocessos: 'abc' })).toThrow(/número inteiro/);
     expect(() => validateQuery(detail, { processo: 1 })).toThrow(/desconhecido/);
     expect(() => validateQuery(detail, { api_key: 'x' })).toThrow(/api_key/);
+    for (const variant of ['API_KEY', 'api_key[]', 'Api-Key', 'apikey']) {
+      expect(() => validateQuery(detail, { idprocessos: 1, [variant]: 'x' }, { allowUndocumented: true }), variant).toThrow(/api_key/);
+    }
     expect(() => validateQuery(detail, { idprocessos: { a: 1 } })).toThrow(/valor simples/);
 
     const file = op('POST', '/api/v1/complaintsandpleadings/file');
