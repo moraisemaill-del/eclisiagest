@@ -46,7 +46,12 @@ function upstreamDetails(result: UpstreamResult): unknown {
   return undefined;
 }
 
-function toError(result: UpstreamResult, rt: Runtime): AppError {
+function pauseSeconds(result: UpstreamResult): number {
+  const informed = result.retryAfterSeconds ?? 0;
+  return informed >= 1 ? Math.ceil(informed) : 60;
+}
+
+function toError(result: UpstreamResult): AppError {
   const base = { service: 'advbox' as const, status: result.status, details: upstreamDetails(result) };
   switch (result.status) {
     case 400:
@@ -71,8 +76,7 @@ function toError(result: UpstreamResult, rt: Runtime): AppError {
         hint: 'Confira o ID informado (use as ferramentas de listagem para localizar o registro).',
       });
     case 429: {
-      const seconds = result.retryAfterSeconds ?? 60;
-      rt.gates.advbox.pauseUntil(rt.clock.now() + seconds * 1000, 'limite de requisições do ADVBOX');
+      const seconds = pauseSeconds(result);
       return new AppError('limite_requisicoes', 'Limite de requisições do ADVBOX atingido.', {
         ...base,
         retryAfterSeconds: seconds,
@@ -114,9 +118,14 @@ export async function advboxRequest(rt: Runtime, request: AdvboxRequest): Promis
     retryOn429: true,
     timeoutMs: rt.config.upstreamTimeoutMs,
     signal: request.signal,
+    afterResponse: (response) => {
+      if (response.status === 429) {
+        rt.gates.advbox.pauseUntil(rt.clock.now() + pauseSeconds(response) * 1000, 'limite de requisições do ADVBOX');
+      }
+    },
   });
 
-  if (result.status < 200 || result.status >= 300) throw toError(result, rt);
+  if (result.status < 200 || result.status >= 300) throw toError(result);
 
   switch (result.body.kind) {
     case 'json':

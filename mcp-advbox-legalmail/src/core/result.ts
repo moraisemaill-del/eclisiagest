@@ -93,13 +93,22 @@ export function fitData(dados: unknown, maxChars: number): { dados: unknown; tru
   };
 }
 
-export function okResult(dados: unknown, maxChars: number, meta?: Record<string, unknown>): ToolResult {
-  const fitted = fitData(dados, maxChars);
+export interface FittedData {
+  dados: unknown;
+  truncado?: TruncationNote;
+}
+
+/** Monta a resposta a partir de dados já ajustados por `fitData` (para quem calcula `meta` depois do corte). */
+export function fittedResult(fitted: FittedData, meta?: Record<string, unknown>): ToolResult {
   const payload: Record<string, unknown> = { dados: fitted.dados };
   const mergedMeta: Record<string, unknown> = { ...meta };
   if (fitted.truncado) mergedMeta['truncado'] = fitted.truncado;
   if (Object.keys(mergedMeta).length > 0) payload['meta'] = mergedMeta;
   return { content: [{ type: 'text', text: JSON.stringify(payload) }] };
+}
+
+export function okResult(dados: unknown, maxChars: number, meta?: Record<string, unknown>): ToolResult {
+  return fittedResult(fitData(dados, maxChars), meta);
 }
 
 /** Resposta estruturada que não é dado de API (ex.: pedido de confirmação). */

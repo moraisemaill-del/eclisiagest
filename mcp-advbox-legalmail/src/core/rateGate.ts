@@ -43,6 +43,14 @@ export interface RateGateOptions {
   windowMs: number;
   minIntervalMs: number;
   maxWaitMs: number;
+  /**
+   * true = uma requisição por vez: a próxima só sai depois que a anterior terminou
+   * (e depois de reconferir a pausa). Impede que chamadas enfileiradas continuem
+   * saindo enquanto uma resposta 429 ainda está a caminho.
+   */
+  serialize?: boolean;
+  /** Com `serialize`, quantas chamadas podem aguardar a vez antes de recusar novas. */
+  maxQueued?: number;
 }
 
 export interface RateGateState {
@@ -54,22 +62,74 @@ export interface RateGateState {
   janela_segundos: number;
 }
 
+/** Devolve a vez. Deve ser chamada sempre (em `finally`) por quem recebeu a liberação. */
+export type Release = () => void;
+
+const noRelease: Release = () => undefined;
+
 export class RateGate {
   private readonly grants: number[] = [];
   private cooldownUntil = 0;
   private cooldownReason: string | null = null;
+  private tail: Promise<void> = Promise.resolve();
+  private pending = 0;
 
   constructor(
     private readonly options: RateGateOptions,
     private readonly clock: Clock,
   ) {}
 
-  /** Reserva uma vaga e aguarda a hora dela. Lança AppError se a espera for longa demais. */
-  async acquire(signal?: AbortSignal): Promise<void> {
+  /**
+   * Aguarda a vez de enviar uma requisição e devolve a função que libera a vez.
+   * Lança AppError (sem enviar nada) se o serviço está em pausa ou se a espera seria longa.
+   */
+  async acquire(signal?: AbortSignal): Promise<Release> {
+    this.assertNotPaused();
+    if (!this.options.serialize) {
+      await this.waitForSlot(signal);
+      return noRelease;
+    }
+
+    // `pending` conta quem está com a vez (em voo) mais quem aguarda: 1 + maxQueued no máximo.
+    if (this.pending >= 1 + (this.options.maxQueued ?? 4)) {
+      throw this.limitError(5_000, 'muitas chamadas simultâneas a este serviço; envie uma por vez');
+    }
+    let released = false;
+    let open!: () => void;
+    const mine = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const release: Release = () => {
+      if (released) return;
+      released = true;
+      this.pending -= 1;
+      open();
+    };
+    const previous = this.tail;
+    this.tail = previous.then(() => mine);
+    this.pending += 1;
+    try {
+      await previous;
+      // A chamada anterior pode ter terminado em 429: reconfere antes de sair.
+      this.assertNotPaused();
+      await this.waitForSlot(signal);
+    } catch (error) {
+      release();
+      throw error;
+    }
+    return release;
+  }
+
+  private assertNotPaused(): void {
     const now = this.clock.now();
     if (this.cooldownUntil > now) {
       throw this.limitError(this.cooldownUntil - now, this.cooldownReason ?? 'limite de requisições');
     }
+  }
+
+  /** Reserva uma vaga na janela e aguarda a hora dela. */
+  private async waitForSlot(signal?: AbortSignal): Promise<void> {
+    const now = this.clock.now();
     const { maxPerWindow, windowMs, minIntervalMs, maxWaitMs } = this.options;
     const last = this.grants[this.grants.length - 1];
     let slot = last === undefined ? now : Math.max(now, last + minIntervalMs);
@@ -83,15 +143,22 @@ export class RateGate {
       throw this.limitError(wait, 'ritmo seguro de requisições deste servidor');
     }
     this.grants.push(slot);
-    if (wait > 0) {
-      try {
-        await this.clock.sleep(wait, signal);
-      } catch (error) {
-        // A vaga reservada não foi usada: devolve para não penalizar as próximas chamadas.
-        const index = this.grants.lastIndexOf(slot);
-        if (index !== -1) this.grants.splice(index, 1);
-        throw error;
-      }
+    if (wait <= 0) return;
+    const giveBack = (): void => {
+      // A vaga reservada não foi usada: devolve para não penalizar as próximas chamadas.
+      const index = this.grants.lastIndexOf(slot);
+      if (index !== -1) this.grants.splice(index, 1);
+    };
+    try {
+      await this.clock.sleep(wait, signal);
+    } catch (error) {
+      giveBack();
+      throw error;
+    }
+    // Uma pausa pode ter sido decretada enquanto esta chamada esperava a vez.
+    if (this.cooldownUntil > this.clock.now()) {
+      giveBack();
+      this.assertNotPaused();
     }
   }
 

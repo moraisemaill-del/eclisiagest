@@ -9,7 +9,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { normalizeCompetence, normalizeDate, normalizeTime } from '../core/dates.js';
 import { AppError } from '../core/errors.js';
-import { okResult } from '../core/result.js';
+import { fitData, fittedResult, okResult } from '../core/result.js';
 import type { Runtime } from '../core/runtime.js';
 import { READ_ONLY, WRITE_ADDITIVE, registerTool, type ToolContext } from '../core/tools.js';
 import { advboxRequest, type QueryValue } from './client.js';
@@ -63,15 +63,41 @@ function listOf(data: unknown): unknown[] | undefined {
   return undefined;
 }
 
-function pageMeta(data: unknown, limit: number, offset: number): Record<string, unknown> {
+/**
+ * Metadados de paginação calculados sobre o que foi REALMENTE devolvido: se a resposta
+ * foi cortada por tamanho, o próximo offset continua do último item entregue, para
+ * nenhum registro ser pulado.
+ */
+function pageMeta(returned: unknown, limit: number, offset: number, truncated: boolean): Record<string, unknown> {
   const meta: Record<string, unknown> = { limit, offset };
-  const items = listOf(data);
+  const items = listOf(returned);
   if (items) {
+    const more = truncated || items.length >= limit;
     meta['itens_nesta_pagina'] = items.length;
-    meta['pode_haver_mais'] = items.length >= limit;
-    if (items.length >= limit) meta['proximo_offset'] = offset + items.length;
+    meta['pode_haver_mais'] = more;
+    if (more) meta['proximo_offset'] = offset + items.length;
   }
   return meta;
+}
+
+const FORBIDDEN_KEYS = /^_method$/i;
+
+/** Recusa chaves que mudariam o método HTTP da requisição no servidor de destino. */
+function assertNoOverride(record: Record<string, unknown> | undefined, where: string): void {
+  for (const key of Object.keys(record ?? {})) {
+    if (FORBIDDEN_KEYS.test(key.trim())) {
+      throw new AppError('validacao', `A chave \`${key}\` não é permitida em \`${where}\`.`, {
+        service: 'servidor',
+        hint: 'O método HTTP é definido pela ferramenta e não pode ser sobrescrito.',
+      });
+    }
+  }
+}
+
+/** Corpo final: campos adicionais primeiro, parâmetros nomeados (quando informados) por cima. */
+function mergeBody(extra: Record<string, unknown> | undefined, named: Record<string, unknown>): Record<string, unknown> {
+  assertNoOverride(extra, 'campos_adicionais');
+  return { ...(extra ?? {}), ...compact(named) };
 }
 
 /** Remove chaves sem valor para não enviar filtros vazios. */
@@ -112,7 +138,8 @@ async function list(
     query: { ...query, limit: effectiveLimit, offset: effectiveOffset },
     signal,
   });
-  return okResult(response.data, rt.config.maxResponseChars, pageMeta(response.data, effectiveLimit, effectiveOffset));
+  const fitted = fitData(response.data, rt.config.maxResponseChars);
+  return fittedResult(fitted, pageMeta(fitted.dados, effectiveLimit, effectiveOffset, fitted.truncado !== undefined));
 }
 
 // ---------------------------------------------------------------------------
@@ -265,8 +292,7 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
     minRole: 'operador',
     annotations: WRITE_ADDITIVE,
     handler: async (args, _ctx, extra) => {
-      const body = compact({
-        ...args.campos_adicionais,
+      const body = mergeBody(args.campos_adicionais, {
         name: args.name,
         users_id: args.users_id,
         customers_origins_id: args.customers_origins_id,
@@ -360,8 +386,7 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
     minRole: 'operador',
     annotations: WRITE_ADDITIVE,
     handler: async (args, _ctx, extra) => {
-      const body = compact({
-        ...args.campos_adicionais,
+      const body = mergeBody(args.campos_adicionais, {
         users_id: args.users_id,
         customers_id: args.customers_id,
         stages_id: args.stages_id,
@@ -396,8 +421,7 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
     minRole: 'operador',
     annotations: { ...WRITE_ADDITIVE, idempotentHint: true },
     handler: async (args, _ctx, extra) => {
-      const body = compact({
-        ...args.campos_adicionais,
+      const body = mergeBody(args.campos_adicionais, {
         users_id: args.users_id,
         stages_id: args.stages_id,
         type_lawsuits_id: args.type_lawsuits_id,
@@ -433,8 +457,10 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
     },
     minRole: 'leitura',
     annotations: READ_ONLY,
-    handler: async (args, _ctx, extra) =>
-      list(rt, '/last_movements', { ...args.filtros }, args.limit, args.offset, extra.signal),
+    handler: async (args, _ctx, extra) => {
+      assertNoOverride(args.filtros, 'filtros');
+      return list(rt, '/last_movements', { ...args.filtros }, args.limit, args.offset, extra.signal);
+    },
   });
 
   registerTool(server, ctx, {
@@ -801,11 +827,13 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
     shape: genericShape,
     minRole: 'leitura',
     annotations: READ_ONLY,
-    handler: async (args, _ctx, extra) =>
-      okResult(
+    handler: async (args, _ctx, extra) => {
+      assertNoOverride(args.consulta, 'consulta');
+      return okResult(
         (await advboxRequest(rt, { method: 'GET', path: args.caminho, query: args.consulta, signal: extra.signal })).data,
         max,
-      ),
+      );
+    },
   });
 
   registerTool(server, ctx, {
@@ -820,8 +848,10 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
     },
     minRole: 'operador',
     annotations: WRITE_ADDITIVE,
-    handler: async (args, _ctx, extra) =>
-      okResult(
+    handler: async (args, _ctx, extra) => {
+      assertNoOverride(args.consulta, 'consulta');
+      assertNoOverride(args.corpo, 'corpo');
+      return okResult(
         (
           await advboxRequest(rt, {
             method: args.metodo,
@@ -832,6 +862,7 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
           })
         ).data,
         max,
-      ),
+      );
+    },
   });
 }

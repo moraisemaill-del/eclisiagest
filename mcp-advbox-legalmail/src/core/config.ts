@@ -164,28 +164,30 @@ export async function parseAccessKeys(raw: string | undefined, problems: string[
     const name = nameRaw.trim();
     const key = keyRaw.trim();
     const role = parseRole(roleRaw);
+    // As mensagens citam só a posição da entrada, nunca o conteúdo: se a ordem dos campos
+    // estiver trocada, o que parece "nome" pode ser a própria chave.
     if (!ACCESS_KEY_NAME_PATTERN.test(name)) {
       problems.push(`${label}: nome inválido (use letras, números, ponto, hífen ou sublinhado; até 40 caracteres).`);
       continue;
     }
     if (!role) {
-      problems.push(`${label}: papel inválido para "${name}" (use leitura, operador ou admin).`);
+      problems.push(`${label}: papel inválido (use leitura, operador ou admin). Confira a ordem: nome:papel:chave.`);
       continue;
     }
     if (key.length < MIN_ACCESS_KEY_LENGTH || !ACCESS_KEY_PATTERN.test(key)) {
       problems.push(
-        `${label}: a chave de "${name}" deve ter pelo menos ${MIN_ACCESS_KEY_LENGTH} caracteres [A-Za-z0-9_-]. Gere com "npm run keygen".`,
+        `${label}: a chave deve ter pelo menos ${MIN_ACCESS_KEY_LENGTH} caracteres [A-Za-z0-9_-]. Gere com "npm run keygen".`,
       );
       continue;
     }
     if (names.has(name.toLowerCase())) {
-      problems.push(`${label}: nome duplicado "${name}".`);
+      problems.push(`${label}: nome repetido; cada pessoa precisa de um nome próprio.`);
       continue;
     }
     const hash = await sha256(key);
     const hashId = Array.from(hash).join(',');
     if (hashes.has(hashId)) {
-      problems.push(`${label}: a chave de "${name}" repete a de outra pessoa; cada pessoa precisa de uma chave própria.`);
+      problems.push(`${label}: chave repetida; cada pessoa precisa de uma chave própria.`);
       continue;
     }
     names.add(name.toLowerCase());

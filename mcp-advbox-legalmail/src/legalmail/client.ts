@@ -59,19 +59,45 @@ function numberField(details: unknown, name: string): number | undefined {
   return undefined;
 }
 
-function toError(rt: Runtime, op: OperationIndex, result: UpstreamResult): AppError {
+/**
+ * Por quanto tempo parar depois de um 429. Vale o MAIOR prazo que a API informar
+ * (corpo ou cabeçalho). Sem prazo utilizável, usa um padrão seguro — nunca zero:
+ * retomar cedo demais gera novas respostas 429, e três em 10 minutos bloqueiam o workspace.
+ */
+export function pauseSecondsFor429(result: UpstreamResult): number {
+  const details = detailsOf(result);
+  const informed = Math.max(numberField(details, 'retry_after_seconds') ?? 0, result.retryAfterSeconds ?? 0);
+  if (informed >= 1) return Math.ceil(informed);
+  // Limite próprio de /complaintsandpleadings/status: 5 segundos por petição, sem prazo no corpo.
+  return /too many requests/i.test(errorText(details)) ? 5 : DEFAULT_429_PAUSE_SECONDS;
+}
+
+/** Decreta as pausas do serviço. Roda antes de a vez ser liberada no controle de ritmo. */
+function applyPauses(rt: Runtime, op: OperationIndex, result: UpstreamResult): void {
+  if (result.status === 429) {
+    const seconds = pauseSecondsFor429(result);
+    rt.gates.legalmail.pauseUntil(rt.clock.now() + seconds * 1000, 'limite de requisições do LegalMail (HTTP 429)');
+    rt.log.error('legalmail_429', { operacao: operationId(op), aguardar_s: seconds });
+    return;
+  }
+  // Pausa preventiva quando o orçamento do workspace está perto do fim.
+  const { limit, remaining } = result.rateLimit;
+  if (remaining === undefined) return;
+  const threshold = limit !== undefined ? Math.min(30, Math.floor(limit / 4)) : 30;
+  if (remaining < threshold) {
+    rt.gates.legalmail.pauseUntil(rt.clock.now() + LOW_BUDGET_PAUSE_MS, 'orçamento de requisições do workspace LegalMail quase esgotado');
+    rt.log.warn('legalmail_orcamento_baixo', { restante: remaining, limite: limit });
+  }
+}
+
+function toError(op: OperationIndex, result: UpstreamResult): AppError {
   const details = detailsOf(result);
   const message = errorText(details);
   const base = { service: 'legalmail' as const, status: result.status, details };
   const id = operationId(op);
 
   if (result.status === 429) {
-    const perPetitionThrottle = /too many requests/i.test(message);
-    const seconds = perPetitionThrottle
-      ? 5
-      : (numberField(details, 'retry_after_seconds') ?? result.retryAfterSeconds ?? DEFAULT_429_PAUSE_SECONDS);
-    rt.gates.legalmail.pauseUntil(rt.clock.now() + seconds * 1000, 'limite de requisições do LegalMail (HTTP 429)');
-    rt.log.error('legalmail_429', { operacao: id, aguardar_s: seconds });
+    const seconds = pauseSecondsFor429(result);
     return new AppError('limite_requisicoes', 'O LegalMail recusou a requisição por limite de uso (HTTP 429).', {
       ...base,
       retryAfterSeconds: seconds,
@@ -184,22 +210,10 @@ export async function legalmailRequest(rt: Runtime, request: LegalmailRequest): 
     retryOn429: false,
     timeoutMs: files.length > 0 ? UPLOAD_TIMEOUT_MS : rt.config.upstreamTimeoutMs,
     signal: request.signal,
+    afterResponse: (response) => applyPauses(rt, op, response),
   });
 
-  // Pausa preventiva quando o orçamento do workspace está perto do fim.
-  const { limit, remaining } = result.rateLimit;
-  if (remaining !== undefined) {
-    const threshold = limit !== undefined ? Math.min(30, Math.floor(limit / 4)) : 30;
-    if (remaining < threshold) {
-      rt.gates.legalmail.pauseUntil(
-        rt.clock.now() + LOW_BUDGET_PAUSE_MS,
-        'orçamento de requisições do workspace LegalMail quase esgotado',
-      );
-      rt.log.warn('legalmail_orcamento_baixo', { restante: remaining, limite: limit });
-    }
-  }
-
-  if (result.status < 200 || result.status >= 300) throw toError(rt, op, result);
+  if (result.status < 200 || result.status >= 300) throw toError(op, result);
 
   let bodySignalsError = false;
   if (result.body.kind === 'json' && result.body.value !== null && typeof result.body.value === 'object') {

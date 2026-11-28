@@ -22,6 +22,8 @@ export interface Runtime {
   fetch: typeof fetch;
   gates: { advbox: RateGate; legalmail: RateGate };
   cache: Map<string, CacheEntry>;
+  /** Tokens de confirmação já usados nesta instância (token → vencimento em ms): uso único. */
+  usedConfirmations: Map<string, number>;
   /** Resolve um hostname para IPs (disponível só no Node; usado na proteção contra SSRF). */
   resolveHost?: (hostname: string) => Promise<string[]>;
 }
@@ -61,11 +63,14 @@ export function createRuntime(config: AppConfig, overrides: RuntimeOverrides = {
           windowMs: 60_000,
           minIntervalMs: 1_000,
           maxWaitMs: 8_000,
+          serialize: true,
+          maxQueued: 4,
         },
         clock,
       ),
     },
     cache: new Map(),
+    usedConfirmations: new Map(),
     resolveHost: overrides.resolveHost,
   };
 }

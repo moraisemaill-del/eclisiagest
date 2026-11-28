@@ -56,8 +56,8 @@ describe('configuração', () => {
     const base = { ADVBOX_API_TOKEN: 'x' };
     expect((await configProblems({ ...base, MCP_ACCESS_KEYS: 'ana:admin:curta' })).join(' ')).toContain('pelo menos 32');
     expect((await configProblems({ ...base, MCP_ACCESS_KEYS: `ana:chefe:${KEY_ADMIN}` })).join(' ')).toContain('papel inválido');
-    expect((await configProblems({ ...base, MCP_ACCESS_KEYS: `ana:admin:${KEY_ADMIN},ANA:leitura:${KEY_LEITURA}` })).join(' ')).toContain('duplicado');
-    expect((await configProblems({ ...base, MCP_ACCESS_KEYS: `ana:admin:${KEY_ADMIN},bia:leitura:${KEY_ADMIN}` })).join(' ')).toContain('chave própria');
+    expect((await configProblems({ ...base, MCP_ACCESS_KEYS: `ana:admin:${KEY_ADMIN},ANA:leitura:${KEY_LEITURA}` })).join(' ')).toContain('nome repetido');
+    expect((await configProblems({ ...base, MCP_ACCESS_KEYS: `ana:admin:${KEY_ADMIN},bia:leitura:${KEY_ADMIN}` })).join(' ')).toContain('chave repetida');
     expect((await configProblems({ ...base, MCP_ACCESS_KEYS: 'semformato' })).join(' ')).toContain('nome:papel:chave');
   });
 
@@ -170,7 +170,7 @@ describe('controle de ritmo', () => {
     expect((error as AppError).retryAfterSeconds).toBeGreaterThan(8);
     // Passada a janela, volta a liberar.
     clock.advance(61_000);
-    await expect(gate.acquire()).resolves.toBeUndefined();
+    await expect(gate.acquire()).resolves.toBeTypeOf('function');
   });
 
   it('nunca libera mais que o máximo dentro de qualquer janela', async () => {
@@ -197,7 +197,7 @@ describe('controle de ritmo', () => {
     gate.pauseUntil(clock.now() + 1_000, 'outro');
     expect(gate.state().pausa_restante_segundos).toBe(65);
     clock.advance(65_001);
-    await expect(gate.acquire()).resolves.toBeUndefined();
+    await expect(gate.acquire()).resolves.toBeTypeOf('function');
     expect(gate.state().em_pausa).toBe(false);
   });
 });

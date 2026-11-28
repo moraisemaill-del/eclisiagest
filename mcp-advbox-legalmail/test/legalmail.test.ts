@@ -79,10 +79,17 @@ describe('LegalMail: catálogo', () => {
     expect(validateQuery(detail, { idprocessos: 45211, numero_processo: undefined })).toEqual({ idprocessos: '45211' });
     expect(() => validateQuery(detail, { idprocessos: 'abc' })).toThrow(/número inteiro/);
     expect(() => validateQuery(detail, { processo: 1 })).toThrow(/desconhecido/);
-    expect(() => validateQuery(detail, { api_key: 'x' })).toThrow(/api_key/);
-    for (const variant of ['API_KEY', 'api_key[]', 'Api-Key', 'apikey']) {
-      expect(() => validateQuery(detail, { idprocessos: 1, [variant]: 'x' }, { allowUndocumented: true }), variant).toThrow(/api_key/);
+    // A chave de API e o método HTTP nunca vêm de quem chama, em nenhuma grafia
+    // (o PHP trata `api.key`, `api key` e `api[key` como `api_key`).
+    for (const reserved of ['api_key', 'API_KEY', 'api_key[]', 'Api-Key', 'apikey', 'api.key', 'api[key', ' api key', '_method', '_METHOD', '_token']) {
+      expect(() => validateQuery(detail, { idprocessos: 1, [reserved]: 'x' }, { allowUndocumented: true }), reserved).toThrow(/não é permitido/);
+      expect(() => validateQuery(detail, { idprocessos: 1, [reserved]: 'x' }), reserved).toThrow(/não é permitido/);
     }
+    // Nomes estranhos não passam nem com a liberação de parâmetros não documentados.
+    for (const odd of ['a[b]', 'x.y', '9lives', 'a b', 'a&b=c']) {
+      expect(() => validateQuery(detail, { idprocessos: 1, [odd]: 'x' }, { allowUndocumented: true }), odd).toThrow(/desconhecido/);
+    }
+    expect(validateQuery(detail, { idprocessos: 1, 'filtro_novo[]': 'x' }, { allowUndocumented: true })).toEqual({ idprocessos: '1', 'filtro_novo[]': 'x' });
     expect(() => validateQuery(detail, { idprocessos: { a: 1 } })).toThrow(/valor simples/);
 
     const file = op('POST', '/api/v1/complaintsandpleadings/file');

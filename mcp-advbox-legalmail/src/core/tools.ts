@@ -54,6 +54,30 @@ export const WRITE_DESTRUCTIVE: ToolAnnotations = {
   openWorldHint: true,
 };
 
+/**
+ * Última barreira contra vazamento: se uma API devolver (em erro ou eco) algum segredo
+ * do servidor, ele é trocado por um marcador antes de a resposta chegar ao modelo.
+ */
+export function redactSecrets(rt: Runtime, result: ToolResult): ToolResult {
+  const secrets = [rt.config.advbox?.token, rt.config.legalmail?.apiKey].filter(
+    (secret): secret is string => typeof secret === 'string' && secret.length >= 8,
+  );
+  if (secrets.length === 0) return result;
+  let changed = false;
+  const content = result.content.map((item) => {
+    if (item.type !== 'text') return item;
+    let text = item.text;
+    for (const secret of secrets) {
+      if (text.includes(secret)) {
+        text = text.split(secret).join('[segredo-oculto]');
+        changed = true;
+      }
+    }
+    return text === item.text ? item : { ...item, text };
+  });
+  return changed ? { ...result, content } : result;
+}
+
 /** Registra a ferramenta se o papel de quem está conectado permitir. Devolve se registrou. */
 export function registerTool<Shape extends z.ZodRawShape>(
   server: McpServer,
@@ -75,10 +99,9 @@ export function registerTool<Shape extends z.ZodRawShape>(
     (async (args: unknown, extra: { signal?: AbortSignal }): Promise<ToolResult> => {
       const startedAt = ctx.rt.clock.now();
       try {
-        const result = await definition.handler(
-          args as z.output<z.ZodObject<Shape>>,
-          ctx,
-          { signal: extra?.signal },
+        const result = redactSecrets(
+          ctx.rt,
+          await definition.handler(args as z.output<z.ZodObject<Shape>>, ctx, { signal: extra?.signal }),
         );
         ctx.rt.log.info('ferramenta', {
           nome: definition.name,
@@ -99,7 +122,7 @@ export function registerTool<Shape extends z.ZodRawShape>(
           status: appError.status,
           ms: ctx.rt.clock.now() - startedAt,
         });
-        return errorResult(appError);
+        return redactSecrets(ctx.rt, errorResult(appError));
       }
     }) as never,
   );

@@ -174,6 +174,19 @@ export function tagSummary(): Array<{ tag: string; operacoes: number }> {
 // Validação
 // ---------------------------------------------------------------------------
 
+/**
+ * Nomes que nunca podem vir de quem chama, em nenhuma grafia:
+ *  - a chave de API (o PHP trata `api.key`, `api key` e `api[key` como `api_key`);
+ *  - `_method`, que em vários frameworks troca o método HTTP da requisição.
+ */
+export function isReservedName(name: string): boolean {
+  const normalized = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  return /^_*api_?key/.test(normalized) || /^_*method(_|$)/.test(normalized) || name.trim().startsWith('_');
+}
+
+/** Parâmetro não documentado aceitável: começa com letra; só letras, números, `_`, `-` e um `[]` final. */
+const UNDOCUMENTED_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,58}(\[\])?$/;
+
 export type QueryInput = Record<string, unknown>;
 
 function describeParams(op: OperationIndex): string[] {
@@ -193,9 +206,8 @@ export function validateQuery(
   const provided = Object.entries(input ?? {}).filter(([, value]) => value !== undefined && value !== null);
 
   for (const [name, value] of provided) {
-    // Qualquer variação do nome (maiúsculas, `api_key[]`, espaços) é recusada: a chave é só do servidor.
-    if (/^\s*api[_-]?key/i.test(name)) {
-      problems.push('`api_key` não deve ser informada: o servidor a injeta automaticamente.');
+    if (isReservedName(name)) {
+      problems.push(`\`${name}\` não é permitido: a chave de API e o método HTTP são definidos só pelo servidor.`);
       continue;
     }
     const spec = specs.get(name);
@@ -208,7 +220,7 @@ export function validateQuery(
       // A documentação oficial avisa que o servidor aceita alguns parâmetros fora do spec;
       // por padrão recusamos (um filtro com nome errado seria ignorado em silêncio), mas
       // quem leu a documentação pode liberar explicitamente.
-      if (options.allowUndocumented && /^[A-Za-z0-9_.\-[\]]{1,60}$/.test(name)) {
+      if (options.allowUndocumented && UNDOCUMENTED_NAME.test(name)) {
         if (text !== '') out[name] = text;
       } else {
         problems.push(`parâmetro desconhecido: \`${name}\``);
@@ -291,6 +303,13 @@ export function planBody(op: OperationIndex, input: BodyInput): BodyPlan {
       details,
       hint: 'Use legalmail_descrever_endpoint para ver o corpo esperado.',
     });
+
+  for (const [where, record] of [['corpo', input.corpo], ['formulario', input.formulario]] as const) {
+    const reserved = Object.keys(record ?? {}).filter((key) => isReservedName(key));
+    if (reserved.length > 0) {
+      throw fail(`chave não permitida em \`${where}\`: ${reserved.join(', ')} (a chave de API e o método HTTP são definidos só pelo servidor).`);
+    }
+  }
 
   if (!op.b) {
     if (!isEmptyRecord(input.corpo) || !isEmptyRecord(input.formulario) || hasFiles) {

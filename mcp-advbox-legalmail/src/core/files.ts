@@ -43,6 +43,8 @@ const MIME_BY_EXTENSION: Record<string, string> = {
 const MAX_REDIRECTS = 3;
 const DOWNLOAD_TIMEOUT_MS = 30_000;
 const BLOCKED_SUFFIXES = ['.localhost', '.local', '.internal', '.lan', '.intranet', '.home.arpa', '.corp'];
+/** Serviços de DNS curinga que apontam qualquer nome para um IP embutido nele (ex.: 127.0.0.1.nip.io). */
+const WILDCARD_DNS_SUFFIXES = ['.nip.io', '.sslip.io', '.xip.io', '.localtest.me', '.lvh.me', '.vcap.me'];
 
 function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -132,9 +134,17 @@ export async function assertSafeDownloadUrl(rt: Runtime, raw: string): Promise<U
   if (url.protocol !== 'https:') throw unsafe('apenas https é aceito');
   if (url.username || url.password) throw unsafe('não pode conter usuário/senha');
   if (url.port !== '' && url.port !== '443') throw unsafe('apenas a porta padrão 443 é aceita');
+  // "localhost." e "intranet.local." são os mesmos hosts: o ponto final não pode driblar as regras.
+  if (url.hostname.endsWith('.')) throw unsafe('nome de host com ponto final não é aceito');
   const hostname = url.hostname.toLowerCase();
   if (isIpLiteral(hostname)) throw unsafe('endereço IP literal não é aceito');
-  if (hostname === 'localhost' || !hostname.includes('.') || BLOCKED_SUFFIXES.some((suffix) => hostname.endsWith(suffix))) {
+  const dotted = `.${hostname}`;
+  if (
+    hostname === 'localhost' ||
+    !hostname.includes('.') ||
+    BLOCKED_SUFFIXES.some((suffix) => dotted.endsWith(suffix)) ||
+    WILDCARD_DNS_SUFFIXES.some((suffix) => dotted.endsWith(suffix))
+  ) {
     throw unsafe('nome de host interno');
   }
   if (rt.resolveHost) {
@@ -149,6 +159,39 @@ export async function assertSafeDownloadUrl(rt: Runtime, raw: string): Promise<U
     }
   }
   return url;
+}
+
+/** Lê o corpo até `maxBytes`; devolve null (e interrompe o download) se passar do teto. */
+async function readCapped(response: Response, maxBytes: number): Promise<Uint8Array | null> {
+  if (!response.body) return new Uint8Array(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      void reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+function safeDecode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
 }
 
 async function download(rt: Runtime, rawUrl: string, maxBytes: number, signal?: AbortSignal): Promise<{ bytes: Uint8Array; finalUrl: URL; headers: Headers }> {
@@ -188,8 +231,9 @@ async function download(rt: Runtime, rawUrl: string, maxBytes: number, signal?: 
       discardBody(response);
       throw new AppError('validacao', `Arquivo acima do limite de ${Math.floor(maxBytes / 1024 / 1024)} MB.`, { service: 'servidor' });
     }
-    const buffer = new Uint8Array(await response.arrayBuffer());
-    if (buffer.byteLength > maxBytes) {
+    // Leitura em fluxo com teto: o Content-Length pode faltar ou mentir.
+    const buffer = await readCapped(response, maxBytes);
+    if (buffer === null) {
       throw new AppError('validacao', `Arquivo acima do limite de ${Math.floor(maxBytes / 1024 / 1024)} MB.`, { service: 'servidor' });
     }
     if (buffer.byteLength === 0) throw new AppError('validacao', 'A URL devolveu um arquivo vazio.', { service: 'servidor' });
@@ -215,7 +259,7 @@ export async function prepareFile(rt: Runtime, input: FileInput, signal?: AbortS
   } else {
     const result = await download(rt, (input.url as string).trim(), maxBytes, signal);
     bytes = result.bytes;
-    fallbackName = decodeURIComponent(result.finalUrl.pathname.split('/').pop() ?? '');
+    fallbackName = safeDecode(result.finalUrl.pathname.split('/').pop() ?? '');
     headerType = (result.headers.get('content-type') ?? '').split(';')[0]?.trim() || undefined;
     if (headerType && headerType.startsWith('text/html')) {
       throw new AppError('validacao', 'A URL devolveu uma página HTML, não o arquivo.', {

@@ -12,7 +12,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { roleAllows, sha256 } from '../core/config.js';
-import { issueConfirmationToken, verifyConfirmationToken } from '../core/confirm.js';
+import { CONFIRMATION_TTL_SECONDS, issueConfirmationToken, verifyConfirmationToken } from '../core/confirm.js';
 import { AppError } from '../core/errors.js';
 import { prepareFile, type FileInput, type PreparedFile } from '../core/files.js';
 import { infoResult, okResult, type ToolResult } from '../core/result.js';
@@ -138,10 +138,26 @@ async function execute(ctx: ToolContext, input: ExecuteInput, extra: ToolExtra):
         expira_em_segundos: expiresInSeconds,
         instrucao:
           'NÃO prossiga por conta própria. Mostre ao usuário, em linguagem clara, exatamente o que será feito (operação, dados, custo e avisos acima) e peça a aprovação explícita dele. ' +
-          'Somente depois do "sim" do usuário, chame legalmail_executar de novo com os MESMOS parâmetros e `confirmacao` = token_confirmacao. Qualquer alteração nos parâmetros invalida o token.',
+          'Somente depois do "sim" do usuário, chame legalmail_executar de novo com os MESMOS parâmetros e `confirmacao` = token_confirmacao. Qualquer alteração nos parâmetros invalida o token, e ele vale para uma única execução.',
       });
     }
     await verifyConfirmationToken(rt.config.confirmKey, input.confirmacao, descriptor, rt.clock.now());
+    // Uso único: uma aprovação humana vale para UMA execução. O token é consumido antes do
+    // envio — se a chamada falhar ou o resultado ficar incerto, é preciso confirmar de novo.
+    const now = rt.clock.now();
+    for (const [used, expiresAt] of rt.usedConfirmations) {
+      if (expiresAt <= now) rt.usedConfirmations.delete(used);
+    }
+    const tokenId = input.confirmacao.trim();
+    if (rt.usedConfirmations.has(tokenId)) {
+      throw new AppError('validacao', 'Este token de confirmação já foi utilizado.', {
+        service: 'servidor',
+        hint:
+          'Cada aprovação vale para uma única execução. Antes de qualquer nova tentativa, CONSULTE se a operação anterior já foi aplicada (ex.: legalmail_listar_protocolos ou o status da petição). ' +
+          'Só se ela não tiver sido aplicada, gere um novo resumo (chamada sem `confirmacao`) e peça nova aprovação ao usuário.',
+      });
+    }
+    rt.usedConfirmations.set(tokenId, now + CONFIRMATION_TTL_SECONDS * 1000 + 60_000);
     rt.log.info('legalmail_confirmacao_aceita', { operacao: id, usuario: principal.name });
   } else if (input.confirmacao) {
     throw new AppError('validacao', `${id} não usa confirmação; remova o campo \`confirmacao\`.`, { service: 'servidor' });

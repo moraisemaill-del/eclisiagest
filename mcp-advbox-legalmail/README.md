@@ -185,14 +185,15 @@ A API do LegalMail tem mais de 130 operações. Em vez de uma ferramenta para ca
 
 - **Falha fechada.** Sem chaves de acesso válidas, o servidor HTTP não atende nada.
 - **Chaves comparadas em tempo constante** e guardadas em memória apenas como hash.
-- **Segredos nunca aparecem** em respostas, mensagens de erro ou logs. A `api_key` do LegalMail é injetada pelo servidor e recusada se alguém tentar informá-la.
+- **Segredos nunca aparecem** em respostas, mensagens de erro ou logs. A `api_key` do LegalMail é injetada pelo servidor e recusada se alguém tentar informá-la; se uma API ecoar um segredo, ele é ocultado antes de chegar ao Claude.
 - **Validação antes de sair para a rede.** Parâmetro com nome errado é recusado em vez de ignorado (um filtro ignorado devolveria dados sem filtro). No LegalMail, os parâmetros são conferidos contra o OpenAPI oficial.
-- **Confirmação em duas etapas** para protocolar petição, cancelar protocolo, excluir, criar/alterar usuário e escritas que consomem créditos: a primeira chamada **não executa nada** e devolve um resumo com um token assinado; a execução só acontece na segunda chamada, com os **mesmos** parâmetros. Mudou um parâmetro, o token deixa de valer. O token expira em 10 minutos e é pessoal.
-- **Ritmo controlado.** ADVBOX: até 25 requisições por minuto. LegalMail: no máximo 1 por segundo e 50 por minuto, conforme a orientação oficial. Um `429` do LegalMail **nunca é repetido** — três em 10 minutos bloqueiam o workspace do escritório — e o servidor entra em pausa pelo prazo que a API informar.
+- **Confirmação em duas etapas** para protocolar petição, cancelar protocolo, excluir, criar/alterar usuário e escritas que consomem créditos: a primeira chamada **não executa nada** e devolve um resumo com um token assinado; a execução só acontece na segunda chamada, com os **mesmos** parâmetros. Mudou um parâmetro, o token deixa de valer. O token é pessoal, expira em 10 minutos e vale para **uma única execução** — se o envio falhar ou ficar incerto, é preciso consultar o estado e pedir nova aprovação.
+- **Ritmo controlado.** ADVBOX: até 25 requisições por minuto. LegalMail: **uma chamada por vez**, no máximo 1 por segundo e 50 por minuto, conforme a orientação oficial. Um `429` do LegalMail **nunca é repetido** — três em 10 minutos bloqueiam o workspace do escritório — e o servidor entra em pausa pelo maior prazo que a API informar; chamadas que estavam na fila são recusadas sem sair para a rede.
+- **Método e chave protegidos.** Nenhum parâmetro consegue trocar o método HTTP (`_method`) nem a chave de API, em nenhuma grafia.
 - **Escritas nunca são repetidas automaticamente.** Em falha de rede, o erro avisa que o resultado é incerto e orienta a consultar antes de tentar de novo. Só leituras são repetidas (até 3 vezes, em falha de rede ou 502/503/504).
 - **Operações bloqueadas.** Envio de certificado digital (`.pfx` e senha) e cadastro de login/senha de tribunal não passam por este servidor: esse material não deve trafegar por um assistente de IA. Faça direto na plataforma LegalMail.
 - **Respostas grandes são cortadas com aviso**, nunca em silêncio: o Claude é informado de quantos itens ficaram de fora e orientado a paginar.
-- **Upload por URL protegido contra SSRF:** só `https`, sem IP literal, sem nomes internos, redirecionamentos revalidados.
+- **Upload por URL protegido contra SSRF:** só `https`, sem IP literal, sem nomes internos, redirecionamentos revalidados e download interrompido ao passar do tamanho máximo.
 - **Logs de auditoria** de cada chamada (quem, qual ferramenta, resultado, duração), sem dados pessoais nem conteúdo.
 
 ## Instalação local (alternativa)
@@ -304,7 +305,11 @@ Endpoints novos entram automaticamente com a regra padrão (GET = leitura; POST/
 
 ## O que foi e o que não foi validado
 
-**Validado por testes automatizados** (120 testes): configuração, autenticação, papéis, confirmação em duas etapas, controle de ritmo, tratamento de cada código de erro das duas APIs, uploads, cortes de resposta e o protocolo MCP de ponta a ponta com o cliente oficial do SDK — em HTTP, em stdio e no runtime real do Cloudflare Workers (workerd) rodando localmente.
+**Validado por testes automatizados** (139 testes): configuração, autenticação, papéis, confirmação em duas etapas, controle de ritmo, tratamento de cada código de erro das duas APIs, uploads, cortes de resposta e o protocolo MCP de ponta a ponta com o cliente oficial do SDK — em HTTP, em stdio e no runtime real do Cloudflare Workers (workerd) rodando localmente.
+
+**Revisão independente:** o código passou por uma revisão separada de segurança e correção. Ela não encontrou brecha de autenticação nem de papéis e apontou 10 defeitos, todos corrigidos e cobertos por testes de regressão (`test/review.test.ts`).
+
+**Limite conhecido do modo Cloudflare:** o controle de ritmo, a pausa após `429` e o registro de tokens já usados vivem na memória de cada instância do Worker. Para o volume de um escritório o Cloudflare normalmente mantém uma única instância ativa, mas isso não é garantido: se duas instâncias atenderem ao mesmo tempo, cada uma aplica os limites por conta própria. O teto conservador (50 de 120 requisições por minuto) existe para absorver esse caso.
 
 **Contrato do LegalMail:** vem do OpenAPI oficial publicado pela própria LegalMail e do guia oficial para agentes de IA.
 

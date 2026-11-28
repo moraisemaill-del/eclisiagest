@@ -31,6 +31,12 @@ export interface UpstreamCall {
   retryOn429: boolean;
   timeoutMs: number;
   signal?: AbortSignal;
+  /**
+   * Executado com a resposta final ANTES de a vez ser liberada no controle de ritmo.
+   * É aqui que o serviço decreta pausas (429, orçamento baixo): assim nenhuma chamada
+   * enfileirada consegue sair entre a resposta e a pausa.
+   */
+  afterResponse?: (result: UpstreamResult) => void;
 }
 
 export type ParsedBody =
@@ -189,13 +195,10 @@ export async function callUpstream(rt: Runtime, gate: RateGate, call: UpstreamCa
   let attempt = 0;
   const firstAttemptAt = rt.clock.now();
   const canRetry = (): boolean => attempt < MAX_ATTEMPTS && rt.clock.now() - firstAttemptAt < RETRY_BUDGET_MS;
-  for (;;) {
-    attempt += 1;
-    if (call.signal?.aborted) {
-      throw new AppError('cancelado', 'Requisição cancelada pelo cliente.', { service: call.service });
-    }
-    await gate.acquire(call.signal);
 
+  type Outcome = { done: true; result: UpstreamResult } | { done: false; waitMs: number };
+
+  const attemptOnce = async (): Promise<Outcome> => {
     const timeout = AbortSignal.timeout(call.timeoutMs);
     const signal = call.signal ? AbortSignal.any([timeout, call.signal]) : timeout;
     const startedAt = rt.clock.now();
@@ -216,10 +219,7 @@ export async function callUpstream(rt: Runtime, gate: RateGate, call: UpstreamCa
         tentativa: attempt,
         tempo_esgotado: timedOut,
       });
-      if (call.idempotent && canRetry()) {
-        await rt.clock.sleep(backoffMs(attempt), call.signal);
-        continue;
-      }
+      if (call.idempotent && canRetry()) return { done: false, waitMs: backoffMs(attempt) };
       throw new AppError(
         timedOut ? 'tempo_esgotado' : 'rede',
         timedOut
@@ -259,8 +259,7 @@ export async function callUpstream(rt: Runtime, gate: RateGate, call: UpstreamCa
         status: response.status,
         tentativa: attempt,
       });
-      await rt.clock.sleep(backoffMs(attempt), call.signal);
-      continue;
+      return { done: false, waitMs: backoffMs(attempt) };
     }
 
     if (
@@ -277,8 +276,9 @@ export async function callUpstream(rt: Runtime, gate: RateGate, call: UpstreamCa
         aguardar_s: retryAfterSeconds,
         tentativa: attempt,
       });
-      await rt.clock.sleep(retryAfterSeconds * 1000 + 250, call.signal);
-      continue;
+      // Enquanto esta chamada aguarda, nenhuma outra sai para o mesmo serviço.
+      gate.pauseUntil(rt.clock.now() + retryAfterSeconds * 1000, 'limite de requisições (aguardando o prazo da API)');
+      return { done: false, waitMs: retryAfterSeconds * 1000 + 250 };
     }
 
     let bytes: Uint8Array;
@@ -304,7 +304,7 @@ export async function callUpstream(rt: Runtime, gate: RateGate, call: UpstreamCa
       restante: rateLimit.remaining,
     });
 
-    return {
+    const result: UpstreamResult = {
       status: response.status,
       headers: response.headers,
       body: parseBody(response.headers, bytes),
@@ -312,5 +312,23 @@ export async function callUpstream(rt: Runtime, gate: RateGate, call: UpstreamCa
       rateLimit,
       retryAfterSeconds,
     };
+    call.afterResponse?.(result);
+    return { done: true, result };
+  };
+
+  for (;;) {
+    attempt += 1;
+    if (call.signal?.aborted) {
+      throw new AppError('cancelado', 'Requisição cancelada pelo cliente.', { service: call.service });
+    }
+    const release = await gate.acquire(call.signal);
+    let outcome: Outcome;
+    try {
+      outcome = await attemptOnce();
+    } finally {
+      release();
+    }
+    if (outcome.done) return outcome.result;
+    await rt.clock.sleep(outcome.waitMs, call.signal);
   }
 }
