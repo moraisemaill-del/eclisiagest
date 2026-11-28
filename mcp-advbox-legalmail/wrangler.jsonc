@@ -1,0 +1,17 @@
+{
+  // Configuração do Cloudflare Workers (plano gratuito).
+  // Os segredos NÃO ficam aqui: são cadastrados no painel do Cloudflare ou com `wrangler secret put`.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mcp-advbox-legalmail",
+  "main": "src/entry/worker.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "logs": {
+      // Não registra a URL de cada requisição: no modo "chave na URL" ela contém a chave pessoal.
+      "invocation_logs": false
+    }
+  }
+}

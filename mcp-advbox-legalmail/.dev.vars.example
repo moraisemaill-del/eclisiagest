@@ -1,0 +1,5 @@
+# Segredos para testar o Worker localmente com "npm run dev:worker".
+# Copie para ".dev.vars" (não versionado) e preencha.
+ADVBOX_API_TOKEN=
+LEGALMAIL_API_KEY=
+MCP_ACCESS_KEYS=
