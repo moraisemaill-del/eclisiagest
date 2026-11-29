@@ -28,11 +28,15 @@ def alembic_config(url: str) -> Config:
     return cfg
 
 
+def current_revision(db: Database) -> str | None:
+    """Revisão aplicada no banco; ``None`` se o banco acabou de ser criado."""
+    with db.engine.connect() as conn:
+        return MigrationContext.configure(conn).get_current_revision()
+
+
 def pending_migrations(db: Database) -> bool:
     script = ScriptDirectory.from_config(alembic_config(db.url))
-    with db.engine.connect() as conn:
-        current = MigrationContext.configure(conn).get_current_revision()
-    return current != script.get_current_head()
+    return current_revision(db) != script.get_current_head()
 
 
 def upgrade(db: Database) -> None:
@@ -78,6 +82,7 @@ def prepare_database(settings: Settings, db: Database) -> Path | None:
         settings.sqlite_path.parent.mkdir(parents=True, exist_ok=True)
     backup = None
     if pending_migrations(db):
-        backup = backup_sqlite(settings, "pre-migracao")
+        if current_revision(db) is not None:  # banco novo não tem o que preservar
+            backup = backup_sqlite(settings, "pre-migracao")
         upgrade(db)
     return backup

@@ -17,6 +17,18 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
+# A interface exibe texto de intimações e documentos, que é conteúdo de terceiros.
+# Com esta política, nem que um texto malicioso chegasse à tela ele conseguiria executar script.
+SECURITY_HEADERS = [
+    (b"content-security-policy",
+     b"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+     b"connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
+    (b"x-content-type-options", b"nosniff"),
+    (b"x-frame-options", b"DENY"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"cache-control", b"no-store"),
+]
+
 
 class LocalOnlyMiddleware:
     def __init__(self, app: ASGIApp, port: int, extra_hosts: tuple[str, ...] = ()):
@@ -42,7 +54,13 @@ class LocalOnlyMiddleware:
             if headers.get("sec-fetch-site") in ("cross-site", "same-site"):
                 await self._deny(send, "cross_origin", "Requisição de outra origem recusada.")
                 return
-        await self.app(scope, receive, send)
+
+        async def send_with_headers(message) -> None:
+            if message["type"] == "http.response.start":
+                message.setdefault("headers", []).extend(SECURITY_HEADERS)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
 
     @staticmethod
     async def _deny(send: Send, code: str, message: str) -> None:

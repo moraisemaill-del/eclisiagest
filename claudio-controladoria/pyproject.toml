@@ -32,11 +32,14 @@ claudio-server = "claudio.server:main"
 include = ["claudio*"]
 
 [tool.setuptools.package-data]
-claudio = ["ui/**/*", "migrations/**/*", "alembic.ini"]
+claudio = ["ui/*", "ui/js/*", "migrations/*.py", "migrations/*.mako", "migrations/versions/*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
 markers = [
     "e2e: testes de interface com navegador real (Playwright/Chromium)",
+]
+filterwarnings = [
+    "ignore:Using `httpx` with `starlette.testclient`",
 ]

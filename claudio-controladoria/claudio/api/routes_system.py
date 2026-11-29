@@ -67,8 +67,8 @@ def status(_: Actor = Depends(current_actor), svc: Services = Depends(services))
             "microphone": {"state": "off", "label": "Voz não configurada (Fase 10)"},
             "integrations": {"state": "off", "label": "Nenhuma integração conectada (Fase 11)"},
             "queues": {"state": "warning" if queues["needs_treatment"] else "ok",
-                       "label": f"{queues['running']} em execução · {queues['planned']} planejadas · "
-                                f"{queues['awaiting_authorization']} aguardando autorização · "
+                       "label": f"{queues['running']} em execução, {queues['planned']} planejadas, "
+                                f"{queues['awaiting_authorization']} aguardando autorização, "
                                 f"{queues['needs_treatment']} para tratar"},
         },
     }
