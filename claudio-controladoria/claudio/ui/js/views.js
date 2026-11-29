@@ -199,7 +199,7 @@ function central(page, app) {
       h("div", { class: "turn", dataset: { who: t.who, kind: t.kind || "" } },
         h("small", {}, `${t.who === "you" ? app.user.name : "Cláudio"}, ${fmt.time(t.at)}`), h("p", {}, t.text)))
       : [h("p", { class: "muted" },
-        "Os comandos de autonomia já funcionam por texto. Consultas e ordens sobre os painéis entram com o Claude, na Fase 5.")]));
+        "Escreva uma ordem ou uma pergunta. Os comandos de autonomia são tratados pelo próprio Cláudio; o restante vai para o motor de inteligência, se estiver configurado.")]));
     log.scrollTop = log.scrollHeight;
   }
 
@@ -359,6 +359,30 @@ function settings(page, app) {
       }
     }
 
+    const brain = await api.get("/api/brain/status");
+    const verdict = h("p", { role: "status", id: "brain-test-result" }, brain.label + ".");
+    const brainBox = h("div", { class: "settings" },
+      h("h2", {}, "Motor de inteligência"),
+      h("p", {}, "Endereço, chave e modelo são definidos na instalação (arquivo .env). A chave nunca é exibida."),
+      h("dl", { class: "facts" }, [["Endereço", brain.endpoint + (brain.official_api ? " (API oficial da Anthropic)" : brain.local ? " (serviço neste computador)" : "")],
+        ["Modelo configurado", brain.model || "nenhum"], ["Chave", brain.has_key ? "configurada" : "não configurada"],
+        ["Trava de modelo", brain.model_lock ? "ligada: resposta de outro modelo é descartada" : "desligada"],
+        ["Último modelo que respondeu", brain.last_model || "nenhum ainda"],
+        ["Respostas descartadas por troca de modelo", brain.drifts]].flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
+      verdict,
+      h("button", { class: "btn", type: "button", disabled: app.user.role === "viewer", onclick: async (e) => {
+        const button = e.currentTarget;  // só vale durante o clique; guardar antes de esperar a resposta
+        button.disabled = true;
+        verdict.textContent = "Testando…";
+        try {
+          const r = await api.post("/api/brain/test");
+          verdict.textContent = r.message;
+          verdict.className = r.ok ? "" : "error";
+        } catch (err) { verdict.textContent = err.message; verdict.className = "error"; }
+        button.disabled = false;
+        await app.refresh();
+      } }, "Testar conexão"));
+
     body.replaceChildren(
       h("div", { class: "settings" },
         h("h2", {}, "Autonomia"),
@@ -373,6 +397,7 @@ function settings(page, app) {
         h("button", { class: "btn btn-primary", type: "button", onclick: save, disabled: !can }, "Salvar configurações"),
         " ", saved,
         !can && h("p", { class: "muted" }, "Somente quem tem permissão de controle altera estas configurações.")),
+      brainBox,
       h("div", { class: "settings" },
         h("h2", {}, "Conta"),
         h("p", {}, `${app.user.name}, perfil ${{ owner: "titular", operator: "operador", viewer: "consulta" }[app.user.role]}.`)));

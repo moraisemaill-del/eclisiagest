@@ -10,7 +10,7 @@ Atualizado em 29/11/2026. Regra do projeto: uma fase só é marcada como feita c
 | 2 | Estrutura do software e banco | **Feita e testada** | |
 | 3 | Interface dos três painéis | **Feita e testada em navegador** | Validar a janela nativa no Windows |
 | 4 | Motor de controle de autonomia | **Feita e testada** | |
-| 5 | Integração com Claude | Não iniciada | Chave da API da Anthropic |
+| 5 | Motor de inteligência | **Núcleo feito e testado** contra servidor de teste; não validado com modelo real | Uma chave real (Anthropic ou gateway local) e teste no computador do usuário |
 | 6 | Base de conhecimento | **Estrutura feita e testada**; sem conteúdo real | Arquivos do NotebookLM; detecção de conflito por sentido depende da Fase 5 |
 | 7 | Painel de intimações judiciais | Não iniciada | Fases 5 e 6; fonte de intimações |
 | 8 | Painel de intimações administrativas | Não iniciada | Fases 5 e 6; fonte de intimações |

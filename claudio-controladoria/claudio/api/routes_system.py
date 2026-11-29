@@ -62,7 +62,7 @@ def status(_: Actor = Depends(current_actor), svc: Services = Depends(services))
         "panels": {"judicial": j, "administrative": a},
         "knowledge": svc.knowledge.summary(),
         "indicators": {
-            "claude": {"state": "off", "label": "Claude não conectado (Fase 5)"},
+            "claude": {k: v for k, v in svc.brain_client.status().items() if k in ("state", "label")},
             "services": database,
             "engine": eng,
             "microphone": {"state": "off", "label": "Voz não configurada (Fase 10)"},
@@ -73,6 +73,25 @@ def status(_: Actor = Depends(current_actor), svc: Services = Depends(services))
                                 f"{queues['needs_treatment']} para tratar"},
         },
     }
+
+
+# ---- motor de inteligência -------------------------------------------------
+@router.get("/brain/status")
+def brain_status(_: Actor = Depends(current_actor), svc: Services = Depends(services)) -> dict:
+    return svc.brain_client.status()
+
+
+@router.post("/brain/test")
+def brain_test(_: Actor = Depends(operator), svc: Services = Depends(services)) -> dict:
+    """Faz uma chamada mínima ao modelo configurado e informa qual modelo respondeu."""
+    from claudio.brain.client import BrainError
+
+    try:
+        message = svc.brain_client.create(
+            system="Teste de conexão.", messages=[{"role": "user", "content": "Responda apenas: ok"}], max_tokens=64)
+    except BrainError as exc:
+        return {"ok": False, "code": exc.code, "message": exc.message, **svc.brain_client.status()}
+    return {"ok": True, "message": f"O modelo {message.model} respondeu.", **svc.brain_client.status()}
 
 
 # ---- operações -------------------------------------------------------------

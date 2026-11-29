@@ -11,7 +11,7 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -47,6 +47,22 @@ class Settings(BaseSettings):
     # Backups automáticos do banco SQLite
     backup_keep: int = 14
 
+    # Motor de inteligência. O endereço padrão é a API oficial da Anthropic; qualquer serviço que fale
+    # o mesmo formato (/v1/messages) pode ser usado trocando o endereço, a chave e o modelo.
+    brain_base_url: str = "https://api.anthropic.com"
+    brain_model: str = "claude-opus-5-5"
+    brain_api_key: SecretStr | None = None       # CLAUDIO_BRAIN_API_KEY
+    anthropic_api_key: SecretStr | None = None   # CLAUDIO_ANTHROPIC_API_KEY (mesmo efeito)
+    brain_auth: str = "bearer"                   # "x-api-key" envia também o cabeçalho antigo
+    # Trava de modelo: resposta vinda de outro modelo é descartada; o Cláudio nunca troca de modelo sozinho.
+    brain_model_lock: bool = True
+    brain_accepted_models: str = ""              # nomes adicionais aceitos como "o mesmo modelo", por vírgula
+    brain_max_tokens: int = 8000
+    brain_timeout_seconds: float = 120.0
+    brain_attempts: int = 3
+    brain_max_wait_seconds: float = 30.0
+    brain_effort: str | None = None              # só é enviado se definido (nem todo serviço aceita)
+
     @property
     def db_url(self) -> str:
         if self.database_url:
@@ -69,6 +85,12 @@ class Settings(BaseSettings):
     @property
     def backup_dir(self) -> Path:
         return self.data_dir / "backups"
+
+    @property
+    def brain_key(self) -> str | None:
+        secret = self.brain_api_key or self.anthropic_api_key
+        value = secret.get_secret_value().strip() if secret else ""
+        return value or None
 
 
 @lru_cache

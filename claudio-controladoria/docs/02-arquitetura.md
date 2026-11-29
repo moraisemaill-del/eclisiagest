@@ -111,12 +111,12 @@ claudio-controladoria/
 │   ├── desktop/              inicializador e janela
 │   ├── migrations/           migrações Alembic
 │   └── ui/                   interface (index.html, styles.css, js/)
-└── tests/                    182 testes; tests/e2e usa navegador real
+└── tests/                    214 testes; tests/e2e usa navegador real
 ```
 
 Também existe `claudio/knowledge/` (KNOWLEDGE BASE MANAGER: leitura de documentos, gerenciador e rotas).
-Módulos previstos e ainda não criados: `claudio/brain` (Fase 5), `claudio/voice` (Fase 10),
-`claudio/integrations` (Fase 11).
+E `claudio/brain/` (cliente com trava de modelo, ferramentas de leitura e conversa; ver `06-motor-de-inteligencia.md`).
+Módulos previstos e ainda não criados: `claudio/voice` (Fase 10) e `claudio/integrations` (Fase 11).
 
 ## Como a autonomia é controlada
 

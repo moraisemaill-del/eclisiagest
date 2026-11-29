@@ -16,7 +16,7 @@ usuário, e essa decisão é imposta pelo backend, não pelo prompt.
 | 2 | Estrutura do software e banco | Feita e testada |
 | 3 | Interface dos três painéis | Feita e testada em navegador; janela nativa do Windows não validada |
 | 4 | Controle de autonomia | Feita e testada (15 cenários obrigatórios) |
-| 5 | Integração com Claude | Não iniciada (aguarda a chave da API) |
+| 5 | Motor de inteligência | Núcleo feito e testado contra servidor de teste, com trava de modelo; **não validado com modelo real** |
 | 6 | Base de conhecimento | Estrutura feita e testada; conteúdo real aguarda os arquivos do usuário |
 | 7 a 14 | Painéis com dados reais, voz, integrações, motor, implantação | Não iniciadas |
 
@@ -36,7 +36,10 @@ Detalhes em [`docs/03-plano-e-progresso.md`](docs/03-plano-e-progresso.md).
   categoria e situação de aprovação; só o titular aprova; a consulta para execução só devolve orientação aprovada
   do fluxo certo; conflito aberto bloqueia o uso das orientações envolvidas.
 
-O que **não** existe ainda: conversa com o Claude, o conteúdo real da base de conhecimento, captura de intimações,
+- Motor de inteligência com endereço, chave e modelo configuráveis e **trava de modelo**: resposta de outro
+  modelo é descartada e o Cláudio nunca troca de modelo sozinho. Ainda não validado com um modelo real.
+
+O que **não** existe ainda: validação com modelo real, memória persistente, o conteúdo real da base de conhecimento, captura de intimações,
 voz por microfone, integração com o ADVBox. Nada disso é simulado na interface.
 
 ## Instalar e rodar (Windows)
@@ -64,7 +67,7 @@ playwright install chromium   # só para os testes de interface
 pytest
 ```
 
-182 testes. Os de interface (`tests/e2e`) são pulados se não houver Chromium.
+214 testes. Os de interface (`tests/e2e`) são pulados se não houver Chromium.
 
 ## Documentação
 
@@ -73,3 +76,4 @@ pytest
 3. [Plano e progresso](docs/03-plano-e-progresso.md)
 4. [Riscos e custos](docs/04-riscos-e-custos.md)
 5. [Pesquisa: NotebookLM, ADVBox e voz](docs/05-pesquisa-integracoes.md)
+6. [Motor de inteligência e trava de modelo](docs/06-motor-de-inteligencia.md)

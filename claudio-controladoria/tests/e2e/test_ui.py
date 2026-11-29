@@ -238,3 +238,14 @@ def test_base_de_conhecimento_importar_classificar_e_aprovar_na_tela(signed_in, 
     page.wait_for_function("() => document.querySelector('.drawer dl')?.innerText.includes('Revogado')")
     assert live.svc.knowledge.consult("prazo recursal", "judicial")["found"] is False
     assert page.problems == []
+
+
+def test_configuracoes_mostram_o_motor_sem_expor_a_chave(signed_in):
+    page = signed_in
+    page.click("a[href='#/configuracoes']")
+    page.wait_for_selector("text=Motor de inteligência")
+    box = page.inner_text(".settings >> nth=1")
+    assert "API oficial da Anthropic" in box and "não configurada" in box and "ligada" in box
+    page.click("button:has-text('Testar conexão')")
+    page.wait_for_function("() => document.getElementById('brain-test-result').textContent.includes('Nenhuma chave')")
+    assert page.problems == []

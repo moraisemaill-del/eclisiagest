@@ -25,8 +25,8 @@ from claudio.models.enums import MODE_LABEL, ORIGIN_LABEL, Mode, Origin, Outcome
 
 COMMAND_ORIGINS = frozenset({Origin.TEXT_COMMAND, Origin.VOICE_COMMAND})
 
-MSG_NOT_CONNECTED = ("Os comandos de controle de autonomia já estão ativos. Consultas, análises e ordens "
-                     "sobre os painéis dependem do motor de inteligência (Claude), que será conectado na Fase 5.")
+MSG_NOT_CONNECTED = ("Os comandos de controle de autonomia estão ativos. Consultas e análises sobre os painéis "
+                     "dependem do motor de inteligência, que ainda não está configurado: ")
 MSG_AMBIGUOUS = ("Não alterei o modo de operação. Para ativar a autonomia, diga exatamente "
                  "“Cláudio, aja sozinho”. Para desativar, “Cláudio, não aja sozinho”.")
 MSG_CONFIRM = "Confirma a ativação do modo autônomo? Responda “confirmo” para ativar."
@@ -45,11 +45,12 @@ class CommandResult:
 
 
 class CommandService:
-    def __init__(self, db: Database, control: ControlCenter, audit: AuditLog, settings: Settings):
+    def __init__(self, db: Database, control: ControlCenter, audit: AuditLog, settings: Settings, brain=None):
         self.db = db
         self.control = control
         self.audit = audit
         self.settings = settings
+        self.brain = brain  # só recebe o que NÃO é comando de controle
 
     def handle(self, text: str, actor: Actor, origin: Origin, stt_confidence: float | None = None) -> CommandResult:
         origin = Origin(origin)
@@ -81,7 +82,19 @@ class CommandService:
             return CommandResult("clarification", MSG_AMBIGUOUS, parsed.intent)
         if parsed.intent == Intent.STATUS:
             return CommandResult("status", self._status_text(), parsed.intent)
-        return CommandResult("unhandled", MSG_NOT_CONNECTED, parsed.intent)
+        return self._ask_brain(text, actor, parsed.intent)
+
+    def _ask_brain(self, text: str, actor: Actor, intent: str) -> CommandResult:
+        from claudio.brain.client import BrainError
+
+        if self.brain is None or not self.brain.configured:
+            why = self.brain.client.problem() if self.brain is not None else "motor ausente."
+            return CommandResult("unhandled", MSG_NOT_CONNECTED + (why or ""), intent)
+        try:
+            reply = self.brain.reply(actor, text)
+        except BrainError as exc:
+            return CommandResult("brain_error", f"{exc.message} Nada foi alterado.", intent)
+        return CommandResult("answer", reply.text, intent)
 
     # ------------------------------------------------------------------
     def _activate(self, actor: Actor, origin: Origin, stt_confidence: float | None) -> CommandResult:
