@@ -16,6 +16,7 @@ from claudio.core.db import Database
 from claudio.core.events import EventBus
 from claudio.core.migrate import prepare_database
 from claudio.engine.engine import AutonomyEngine
+from claudio.knowledge.manager import KnowledgeManager
 
 
 @dataclass
@@ -30,6 +31,7 @@ class Services:
     gate: ExecutionGate
     engine: AutonomyEngine
     commands: CommandService
+    knowledge: KnowledgeManager
     last_backup: Path | None = None
 
     def boot(self) -> None:
@@ -58,4 +60,5 @@ def build_services(settings: Settings) -> Services:
         gate=ExecutionGate(db, control),
         engine=engine,
         commands=CommandService(db, control, audit, settings),
+        knowledge=KnowledgeManager(db, audit, bus, control),
     )

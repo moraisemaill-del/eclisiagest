@@ -11,7 +11,7 @@ Atualizado em 29/11/2026. Regra do projeto: uma fase só é marcada como feita c
 | 3 | Interface dos três painéis | **Feita e testada em navegador** | Validar a janela nativa no Windows |
 | 4 | Motor de controle de autonomia | **Feita e testada** | |
 | 5 | Integração com Claude | Não iniciada | Chave da API da Anthropic |
-| 6 | Base de conhecimento | Não iniciada | Arquivos do NotebookLM |
+| 6 | Base de conhecimento | **Estrutura feita e testada**; sem conteúdo real | Arquivos do NotebookLM; detecção de conflito por sentido depende da Fase 5 |
 | 7 | Painel de intimações judiciais | Não iniciada | Fases 5 e 6; fonte de intimações |
 | 8 | Painel de intimações administrativas | Não iniciada | Fases 5 e 6; fonte de intimações |
 | 9 | Central de comando | Parcial: só comandos de autonomia e consulta de modo | Fase 5 |
@@ -46,6 +46,36 @@ Atualizado em 29/11/2026. Regra do projeto: uma fase só é marcada como feita c
 voz do backend recebendo uma transcrição e um grau de confiança. A captura de áudio, a palavra
 de ativação e o reconhecimento de fala são a Fase 10 e não existem ainda.
 
+## Fase 6: o que está pronto e o que falta
+
+Adiantada antes da Fase 5 porque é a única que pode ser testada de verdade sem a chave da API.
+A Fase 5 continua aberta.
+
+Pronto e testado (`tests/test_knowledge.py` e um teste de interface):
+
+- importação de `.txt`, `.md`, `.docx` e `.pdf` com texto, dividida por títulos quando o formato permite;
+- recusa, com motivo registrado, de arquivo vazio, corrompido, protegido por senha, de formato não suportado
+  e de PDF digitalizado (não há leitura óptica);
+- o mesmo arquivo não entra duas vezes, e trecho idêntico vindo de outro arquivo é ignorado;
+- cada orientação com fonte, código, data, versão, categoria e situação de aprovação;
+- nada vale antes de classificado e aprovado pelo titular; nova versão fica pendente e a anterior segue em vigor;
+- regra sugerida pelo Cláudio entra como pendente;
+- busca textual sem acentos, só entre orientações aprovadas;
+- consulta para execução restrita ao fluxo do painel (ou geral); sem resultado, devolve "não encontrado"
+  com a instrução de não aplicar regra por conta própria;
+- conflito detectado quando duas orientações aprovadas do mesmo fluxo têm o mesmo título com textos diferentes,
+  ou o mesmo texto; conflito também pode ser apontado à mão;
+- conflito aberto reprova a verificação 6 do portão de execução até o titular registrar a solução;
+- documento com frase de controle de autonomia é guardado como texto, marcado, e a tentativa fica no histórico.
+
+Falta:
+
+- o conteúdo real: os arquivos da Controladoria ainda não foram recebidos;
+- conflito por sentido (duas regras de títulos diferentes que se contradizem): precisa do Claude, Fase 5;
+- classificação sugerida automaticamente: hoje é manual, e também depende da Fase 5;
+- divisão de PDF e de texto puro em várias orientações: hoje cada um vira uma orientação só;
+- leitura óptica de PDF digitalizado.
+
 ## Erros encontrados pelos testes e corrigidos
 
 - Rotina em falha com intervalo zero não recuava: ficava martelando a fonte fora do ar. Agora
@@ -60,11 +90,6 @@ de ativação e o reconhecimento de fala são a Fase 10 e não existem ainda.
 somente de leitura primeiro (consultar painéis, base de conhecimento, operações), memória
 persistente, tratamento de recusa e de indisponibilidade. Toda ferramenta com efeito passa pelo
 portão. Teste que garante que não existe ferramenta de autonomia no conjunto dado ao modelo.
-
-**Fase 6 — Base de conhecimento.** Módulo `knowledge`: importação de arquivos (PDF, DOCX, TXT,
-Markdown, Google Docs exportado), classificação nas dez categorias, versão, situação de
-aprovação, busca textual (FTS5) e detecção de conflito entre orientações. Regras sugeridas pelo
-Cláudio ficam pendentes até aprovação.
 
 **Fases 7 e 8 — Painéis.** Ingestão com deduplicação, classificação, identificação de processo,
 órgão, responsável e prazo, vínculo ao procedimento aprovado, criação e acompanhamento de
@@ -89,7 +114,7 @@ de credenciais; verificação de disponibilidade; indisponibilidade isolada por 
 
 | Para | Preciso de |
 |---|---|
-| Fase 5 | Chave da API da Anthropic e a decisão sobre envio de dados de clientes à API (ver riscos) |
+| Fase 5 | Chave da API da Anthropic e a decisão sobre envio de dados de clientes à API (ver riscos). Neste ambiente de desenvolvimento a chave só pode ser guardada como variável de ambiente, legível por quem usa o ambiente |
 | Fase 6 | Arquivos originais ou exportações do notebook; indicação do que é judicial e do que é administrativo |
 | Fases 7, 8 e 11 | Lista das fontes autorizadas de intimações (ADVBox, diário eletrônico, e-mail, outras) |
 | Fases 3 e 10 | O computador Windows conectado, com microfone |

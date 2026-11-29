@@ -14,7 +14,7 @@ const NAV = [
   { id: "central", label: "Central de comando" },
   { divider: true },
   { id: "memoria", label: "Memória", later: "fase 5" },
-  { id: "conhecimento", label: "Base de conhecimento", later: "fase 6" },
+  { id: "conhecimento", label: "Base de conhecimento", count: (s) => s.knowledge.awaiting_approval + s.knowledge.open_conflicts },
   { id: "automacoes", label: "Automações", count: (s) => s.queues.needs_treatment + s.queues.awaiting_authorization },
   { id: "integracoes", label: "Integrações", later: "fase 11" },
   { id: "notificacoes", label: "Notificações", later: "fase 12" },
@@ -217,7 +217,7 @@ function listen() {
   let timer = null;
   const soon = () => { clearTimeout(timer); timer = setTimeout(() => app.refresh(), 120); };
   const source = new EventSource("/api/events");
-  for (const topic of ["autonomy.changed", "autonomy.event", "operations.changed", "engine.changed"]) {
+  for (const topic of ["autonomy.changed", "autonomy.event", "operations.changed", "engine.changed", "knowledge.changed"]) {
     source.addEventListener(topic, soon);
   }
   // Rede de segurança: se o fluxo de eventos cair, o estado em tela ainda se corrige sozinho.

@@ -11,7 +11,10 @@ export class ApiError extends Error {
 
 async function call(method, path, body) {
   const options = { method, headers: { "x-claudio-client": "ui" }, credentials: "same-origin" };
-  if (body !== undefined) {
+  if (body instanceof Blob) {
+    options.headers["content-type"] = "application/octet-stream";
+    options.body = body;
+  } else if (body !== undefined) {
     options.headers["content-type"] = "application/json";
     options.body = JSON.stringify(body);
   }

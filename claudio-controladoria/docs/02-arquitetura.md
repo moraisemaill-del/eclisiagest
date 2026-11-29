@@ -46,7 +46,8 @@
 | Voz | Componentes locais, a escolher na Fase 10 | Ver `05-pesquisa-integracoes.md`. |
 | Testes | pytest e Playwright | Playwright abre um Chromium de verdade e clica na interface. |
 
-Dependências de execução: `fastapi`, `uvicorn`, `sqlalchemy`, `alembic`, `pydantic-settings`.
+Dependências de execução: `fastapi`, `uvicorn`, `sqlalchemy`, `alembic`, `pydantic-settings`,
+`pypdf` e `python-docx` (leitura de PDF e Word na base de conhecimento).
 Opcional: `pywebview`. Não há Node, bundler nem framework de interface.
 
 ### Interface: por que não PySide6
@@ -110,11 +111,12 @@ claudio-controladoria/
 │   ├── desktop/              inicializador e janela
 │   ├── migrations/           migrações Alembic
 │   └── ui/                   interface (index.html, styles.css, js/)
-└── tests/                    151 testes; tests/e2e usa navegador real
+└── tests/                    182 testes; tests/e2e usa navegador real
 ```
 
-Módulos previstos e ainda não criados: `claudio/brain` (Fase 5), `claudio/knowledge` (Fase 6),
-`claudio/voice` (Fase 10), `claudio/integrations` (Fase 11).
+Também existe `claudio/knowledge/` (KNOWLEDGE BASE MANAGER: leitura de documentos, gerenciador e rotas).
+Módulos previstos e ainda não criados: `claudio/brain` (Fase 5), `claudio/voice` (Fase 10),
+`claudio/integrations` (Fase 11).
 
 ## Como a autonomia é controlada
 
@@ -192,7 +194,7 @@ o registro no sistema externo). Sem evidência, fica como falha com tratamento p
 
 ## Dados
 
-Dezesseis tabelas na migração inicial:
+Dezesseis tabelas na migração inicial, mais duas e um índice de busca na segunda:
 
 | Grupo | Tabelas |
 |---|---|
@@ -202,7 +204,7 @@ Dezesseis tabelas na migração inicial:
 | Auditoria | `audit_log`, `audit_head` |
 | Painel judicial | `judicial_intimations`, `judicial_tasks` |
 | Painel administrativo | `administrative_intimations`, `administrative_tasks` |
-| Base de conhecimento | `knowledge_items`, `knowledge_versions` |
+| Base de conhecimento | `knowledge_items`, `knowledge_versions`, `knowledge_sources`, `knowledge_conflicts`, índice `knowledge_fts` |
 | Preferências | `app_settings` |
 
 Os dois painéis têm tabelas próprias de propósito: nenhuma consulta de um alcança o outro.

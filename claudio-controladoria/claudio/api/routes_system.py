@@ -60,6 +60,7 @@ def status(_: Actor = Depends(current_actor), svc: Services = Depends(services))
         "engine": engine,
         "queues": queues,
         "panels": {"judicial": j, "administrative": a},
+        "knowledge": svc.knowledge.summary(),
         "indicators": {
             "claude": {"state": "off", "label": "Claude não conectado (Fase 5)"},
             "services": database,

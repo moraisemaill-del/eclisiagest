@@ -300,6 +300,22 @@ tbody tr[tabindex]:hover, tbody tr[tabindex]:focus-visible { background: #1479ff
 details summary { cursor: pointer; color: var(--tech); }
 details pre { white-space: pre-wrap; font-size: 12px; margin: 6px 0 0; max-width: 60ch; }
 
+dialog.ask { border: 0; border-top: 4px solid var(--black); padding: 24px 28px; width: min(520px, calc(100% - 32px)); box-shadow: 0 24px 60px #06133055; }
+dialog.ask::backdrop { background: #06133099; }
+dialog.ask h3 { font-size: 19px; margin-bottom: 4px; }
+dialog.ask p { margin: 0 0 12px; color: var(--grey-700); }
+dialog.ask textarea { width: 100%; resize: vertical; }
+.ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.results { list-style: none; margin: 0 0 16px; padding: 0; }
+.results li { background: var(--white); border-left: 3px solid var(--electric); padding: 8px 14px; margin-bottom: 6px; }
+.results li[data-kind="error"] { border-left-color: var(--alert); }
+.results li[data-kind="warn"] { border-left-color: var(--black); }
+.drawer .classify { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.drawer .classify select { width: 100%; padding: 9px 12px; border: 1.5px solid var(--grey-200); border-radius: 4px; background: var(--white); }
+.drawer .actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 20px; }
+.versions { list-style: none; margin: 0; padding: 0; }
+.versions li { padding: 8px 0; border-bottom: 1px solid var(--grey-100); }
+
 @media (max-width: 1080px) {
   .split, .console { grid-template-columns: 1fr; }
   .signals span { position: absolute; left: -9999px; }

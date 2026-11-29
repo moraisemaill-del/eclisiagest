@@ -12,6 +12,7 @@ from claudio import __version__
 from claudio.api import routes_auth, routes_autonomy, routes_system
 from claudio.api.security import LocalOnlyMiddleware
 from claudio.config import Settings, get_settings
+from claudio.knowledge import routes as knowledge_routes
 from claudio.panels.administrative import routes as administrative_routes
 from claudio.panels.judicial import routes as judicial_routes
 from claudio.services import Services, build_services
@@ -37,7 +38,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     app.state.services = svc
     app.add_middleware(LocalOnlyMiddleware, port=settings.port, extra_hosts=extra_hosts)
 
-    for module in (routes_auth, routes_autonomy, routes_system, judicial_routes, administrative_routes):
+    for module in (routes_auth, routes_autonomy, routes_system, judicial_routes, administrative_routes,
+                   knowledge_routes):
         app.include_router(module.router)
 
     if UI_DIR.exists():

@@ -101,7 +101,9 @@ def test_modelos_e_migracoes_estao_em_sincronia(svc):
     from claudio.core.db import Base
 
     with svc.db.engine.connect() as conn:
-        diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
+        context = MigrationContext.configure(conn, opts={
+            "include_name": lambda name, type_, _p: not (type_ == "table" and str(name).startswith("knowledge_fts"))})
+        diff = compare_metadata(context, Base.metadata)
     assert diff == []
 
 

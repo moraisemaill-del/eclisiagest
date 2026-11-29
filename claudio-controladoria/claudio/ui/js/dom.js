@@ -67,3 +67,21 @@ export function table(columns, rows, onRow) {
 export function empty(title, ...paragraphs) {
   return h("div", { class: "empty" }, h("h3", {}, title), paragraphs.map((p) => (p instanceof Node ? p : h("p", {}, p))));
 }
+
+// Pergunta um texto numa caixa da própria página (não depende de window.prompt, que nem toda janela nativa oferece).
+export function ask(title, label, { required = true, confirm = "Confirmar" } = {}) {
+  return new Promise((resolve) => {
+    const input = h("textarea", { class: "input", rows: 3, required, "aria-label": label });
+    const close = (value) => { dialog.close(); dialog.remove(); resolve(value); };
+    const dialog = h("dialog", { class: "ask" },
+      h("form", { onsubmit: (e) => { e.preventDefault(); close(input.value.trim() || (required ? null : "")); } },
+        h("h3", {}, title), h("p", {}, label), input,
+        h("div", { class: "ask-actions" },
+          h("button", { class: "btn btn-quiet", type: "button", onclick: () => close(null) }, "Cancelar"),
+          h("button", { class: "btn btn-primary", type: "submit" }, confirm))));
+    dialog.addEventListener("cancel", (e) => { e.preventDefault(); close(null); });
+    document.body.append(dialog);
+    dialog.showModal();
+    input.focus();
+  });
+}

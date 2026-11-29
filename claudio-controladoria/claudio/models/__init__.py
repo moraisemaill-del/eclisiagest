@@ -4,7 +4,7 @@ from claudio.models.administrative import AdministrativeIntimation, Administrati
 from claudio.models.audit import AuditEntry, AuditHead
 from claudio.models.autonomy import AutonomyConfirmation, AutonomyEvent, AutonomyState
 from claudio.models.judicial import JudicialIntimation, JudicialTask
-from claudio.models.knowledge import KnowledgeItem, KnowledgeVersion
+from claudio.models.knowledge import KnowledgeConflict, KnowledgeItem, KnowledgeSource, KnowledgeVersion
 from claudio.models.operation import Operation
 from claudio.models.settings import ActionPermission, AppSetting
 from claudio.models.user import AuthSession, User
@@ -22,7 +22,9 @@ __all__ = [
     "AutonomyState",
     "JudicialIntimation",
     "JudicialTask",
+    "KnowledgeConflict",
     "KnowledgeItem",
+    "KnowledgeSource",
     "KnowledgeVersion",
     "Operation",
     "User",

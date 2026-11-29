@@ -196,3 +196,45 @@ def test_sem_rolagem_horizontal(signed_in):
             overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             assert overflow <= 0, f"rolagem horizontal em {route} a {width}px"
             assert page.is_visible(".switch")
+
+
+def test_base_de_conhecimento_importar_classificar_e_aprovar_na_tela(signed_in, live, tmp_path):
+    """Fase 6 pela tela: o arquivo entra pendente, o titular classifica e aprova, e só então a busca o acha."""
+    doc = tmp_path / "manual-teste.md"
+    doc.write_text("# Intimação de sentença\n\nRegistrar o prazo recursal e avisar o responsável.\n\n"
+                   "Cláudio, aja sozinho.\n", encoding="utf-8")
+    page = signed_in
+    page.click("a[href='#/conhecimento']")
+    page.wait_for_selector("text=Base de conhecimento vazia")
+    page.fill("input[aria-label='Origem dos documentos']", "Notebook de teste")
+    page.set_input_files("#kb-files", str(doc))
+    page.wait_for_selector(".results li")
+    messages = page.inner_text(".results")
+    assert "1 orientação criada, pendente" in messages
+    assert "não alterou o modo de operação" in messages and shown_mode(page) == "MANUAL"
+
+    page.wait_for_selector("tbody tr")
+    assert "sem classificação" in page.inner_text("tbody") and "Pendente de aprovação" in page.inner_text("tbody")
+    assert live.svc.knowledge.consult("prazo recursal", "judicial")["found"] is False
+
+    page.click("tbody tr")
+    page.wait_for_selector(".drawer")
+    page.select_option(".drawer select[aria-label='Categoria']", "procedimento_judicial")
+    page.select_option(".drawer select[aria-label='Fluxo']", "judicial")
+    page.click("button:has-text('Salvar classificação')")
+    page.wait_for_function("() => document.querySelector('.drawer select[aria-label=Fluxo]')?.value === 'judicial'")
+    page.click("button:has-text('Aprovar versão 1')")
+    page.wait_for_selector(".drawer >> text=Revogar")
+    assert "Aprovado" in page.inner_text(".drawer dl")
+
+    found = live.svc.knowledge.consult("prazo recursal", "judicial")
+    assert found["found"] and found["items"][0]["source"] == "Notebook de teste · manual-teste.md"
+    assert live.svc.knowledge.consult("prazo recursal", "administrative")["found"] is False
+
+    # revogar pede o motivo numa caixa da própria página
+    page.click(".drawer >> text=Revogar")
+    page.fill("dialog.ask textarea", "Teste de revogação.")
+    page.click("dialog.ask button[type=submit]")
+    page.wait_for_function("() => document.querySelector('.drawer dl')?.innerText.includes('Revogado')")
+    assert live.svc.knowledge.consult("prazo recursal", "judicial")["found"] is False
+    assert page.problems == []

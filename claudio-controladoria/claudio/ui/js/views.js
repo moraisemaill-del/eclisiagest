@@ -2,7 +2,7 @@
 // Nenhuma tela inventa dado: o que não existe ainda aparece como vazio, com o motivo.
 
 import { api } from "./api.js";
-import { deadlineCell, empty, figure, fmt, h, table } from "./dom.js";
+import { ask, deadlineCell, empty, figure, fmt, h, table } from "./dom.js";
 
 const MODE_SENTENCE = {
   manual: "Modo manual. O Cláudio só age quando você manda.",
@@ -258,7 +258,7 @@ function automations(page, app) {
   async function decide(op, action) {
     let payload;
     if (action === "treat") {
-      const note = window.prompt("Descreva o tratamento dado a esta operação:");
+      const note = await ask("Registrar tratamento", `O que foi feito com “${op.title}”?`);
       if (!note) return;
       payload = { note };
     }
@@ -381,6 +381,159 @@ function settings(page, app) {
   paint();
 }
 
+// ---------------------------------------------------------------- base de conhecimento
+function knowledge(page, app) {
+  const figures = h("div", { class: "figures" });
+  const picker = h("input", { type: "file", multiple: true, accept: ".txt,.md,.docx,.pdf", hidden: true, id: "kb-files" });
+  const origin = h("input", { class: "input", type: "text", placeholder: "Notebook ou pasta de origem (opcional)",
+    "aria-label": "Origem dos documentos", maxlength: 200 });
+  const search = h("input", { class: "input", type: "search", placeholder: "Título, código ou trecho do texto", "aria-label": "Buscar" });
+  const status = h("select", { "aria-label": "Situação" }, [["", "Todas as situações"], ["pending", "Pendentes de aprovação"],
+    ["approved", "Aprovadas"], ["rejected", "Recusadas"], ["revoked", "Revogadas"]].map(([v, l]) => h("option", { value: v }, l)));
+  const results = h("ul", { class: "results", "aria-live": "polite" });
+  const conflicts = h("div", {});
+  const list = h("div", {});
+  const owner = app.user.role === "owner";
+  const writer = app.user.role !== "viewer";
+  let options = null;
+  let drawer = null;
+
+  page.append(figures,
+    h("div", { class: "toolbar" },
+      h("button", { class: "btn btn-primary", type: "button", disabled: !writer, onclick: () => picker.click() }, "Importar documentos"),
+      picker, origin, search, status),
+    results, conflicts, list);
+
+  const closeDrawer = () => { if (drawer) drawer.remove(); drawer = null; };
+  const fail = (err) => app.say(err.message, "error");
+
+  picker.addEventListener("change", async () => {
+    const lines = [];
+    for (const file of picker.files) {
+      const params = new URLSearchParams({ filename: file.name });
+      if (origin.value.trim()) params.set("origin", origin.value.trim());
+      try {
+        const r = await api.post(`/api/knowledge/import?${params}`, file);
+        const parts = [r.duplicate ? "já estava na base; nada foi duplicado"
+          : `${r.items_created} ${r.items_created === 1 ? "orientação criada, pendente" : "orientações criadas, pendentes"} de classificação e aprovação`];
+        if (r.skipped_duplicates) parts.push(`${r.skipped_duplicates} trecho(s) repetido(s) ignorado(s)`);
+        lines.push(h("li", {}, `${file.name}: ${parts.join("; ")}.`));
+        if (r.flags.includes("instrucao_de_autonomia")) {
+          lines.push(h("li", { dataset: { kind: "warn" } },
+            `${file.name} contém uma frase de controle de autonomia. Foi guardada como texto e não alterou o modo de operação.`));
+        }
+      } catch (err) {
+        lines.push(h("li", { dataset: { kind: "error" } }, `${file.name}: ${err.message}`));
+      }
+    }
+    picker.value = "";
+    results.replaceChildren(...lines);
+    await app.refresh();
+  });
+
+  async function act(fn) {
+    try { await fn(); } catch (err) { fail(err); }
+    await app.refresh();
+  }
+
+  async function open(row) {
+    closeDrawer();
+    const item = await api.get(`/api/knowledge/items/${row.id}`);
+    const shown = item.versions.find((v) => v.version === item.pending_version) || item.versions.find((v) => v.version === item.current_version) || item.versions[0];
+    const category = h("select", { "aria-label": "Categoria", disabled: !writer },
+      options.categories.map((o) => h("option", { value: o.value, selected: o.value === item.category }, o.label)));
+    const scope = h("select", { "aria-label": "Fluxo", disabled: !writer },
+      options.scopes.map((o) => h("option", { value: o.value, selected: o.value === item.scope }, o.label)));
+    const reopen = () => open(row);
+    drawer = h("aside", { class: "drawer", role: "dialog", "aria-label": "Orientação" },
+      h("header", {}, h("h3", {}, `${item.code}, ${item.title}`),
+        h("button", { class: "btn btn-quiet", type: "button", onclick: closeDrawer }, "Fechar")),
+      h("dl", {}, [["Situação", item.approval_label], ["Versão em vigor", item.current_version || "nenhuma"],
+        ["Versão pendente", item.pending_version || "nenhuma"], ["Fonte", item.source],
+        ["Atualizada em", fmt.dateTime(item.updated_at)]].flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
+      h("h4", {}, "Classificação"),
+      h("div", { class: "classify" }, category, scope),
+      h("div", { class: "actions" },
+        h("button", { class: "btn", type: "button", disabled: !writer, onclick: () => act(async () => {
+          await api.put(`/api/knowledge/items/${item.id}/classification`, { category: category.value, scope: scope.value });
+          await reopen();
+        }) }, "Salvar classificação"),
+        item.pending_version && h("button", { class: "btn btn-primary", type: "button", disabled: !owner, onclick: () => act(async () => {
+          await api.post(`/api/knowledge/items/${item.id}/approve?version=${item.pending_version}`);
+          await reopen();
+        }) }, `Aprovar versão ${item.pending_version}`),
+        item.pending_version && h("button", { class: "btn", type: "button", disabled: !owner, onclick: () => act(async () => {
+          const note = await ask("Recusar versão", "Motivo da recusa (opcional).", { required: false, confirm: "Recusar" });
+          if (note === null) return;
+          await api.post(`/api/knowledge/items/${item.id}/reject?version=${item.pending_version}`, { note });
+          await reopen();
+        }) }, "Recusar"),
+        item.approval_status === "approved" && h("button", { class: "btn", type: "button", disabled: !owner, onclick: () => act(async () => {
+          const note = await ask("Revogar orientação", "Por que esta orientação deixa de valer?", { confirm: "Revogar" });
+          if (!note) return;
+          await api.post(`/api/knowledge/items/${item.id}/revoke`, { note });
+          await reopen();
+        }) }, "Revogar")),
+      !owner && h("p", { class: "muted" }, "Somente o titular aprova, recusa ou revoga."),
+      item.conflicts.filter((c) => c.status === "open").length > 0 && [h("h4", {}, "Conflitos abertos"),
+        h("ul", {}, item.conflicts.filter((c) => c.status === "open").map((c) => h("li", {}, c.description)))],
+      h("h4", {}, `Texto da versão ${shown.version} (${shown.approval_label.toLowerCase()})`),
+      h("pre", {}, shown.content),
+      h("h4", {}, "Histórico de versões"),
+      h("ul", { class: "versions" }, item.versions.map((v) => h("li", {},
+        `Versão ${v.version}, ${v.approval_label.toLowerCase()}, ${fmt.dateTime(v.created_at)}`,
+        v.proposed_by && `, proposta por ${v.proposed_by}`, v.change_note && h("div", { class: "muted" }, v.change_note),
+        v.decision_note && h("div", { class: "muted" }, `Decisão: ${v.decision_note}`)))));
+    document.getElementById("work").append(drawer);
+    drawer.querySelector("button").focus();
+  }
+
+  async function load() {
+    options = options || await api.get("/api/knowledge/options");
+    const params = new URLSearchParams();
+    if (search.value.trim()) params.set("q", search.value.trim());
+    if (status.value) params.set("status", status.value);
+    const [s, data, open_] = await Promise.all([api.get("/api/knowledge/summary"),
+      api.get(`/api/knowledge/items?${params}`), api.get("/api/knowledge/conflicts")]);
+    figures.replaceChildren(figure(s.approved, "aprovadas"), figure(s.awaiting_approval, "aguardando aprovação", "accent"),
+      figure(s.unclassified, "sem classificação", "accent"), figure(s.open_conflicts, "conflitos abertos", "alert"),
+      figure(s.sources, "documentos importados"));
+    conflicts.replaceChildren(...(open_.items.length ? [h("h2", {}, "Conflitos abertos"),
+      table([{ label: "Conflito", cell: (c) => c.description },
+        { label: "Apontado por", cell: (c) => c.detected_by },
+        { label: "", cell: (c) => h("button", { class: "btn", type: "button", disabled: !owner, onclick: () => act(async () => {
+          const note = await ask("Encerrar conflito", "Qual orientação prevalece e por quê?");
+          if (!note) return;
+          await api.post(`/api/knowledge/conflicts/${c.id}/resolve`, { note });
+        }) }, "Registrar solução") }], open_.items), h("p", {})] : []));
+    const filtered = search.value.trim() || status.value;
+    list.replaceChildren(data.items.length
+      ? table([{ label: "Código", cell: (i) => i.code }, { label: "Título", cell: (i) => i.title },
+          { label: "Categoria", cell: (i) => (i.category === "nao_classificado" ? h("span", { class: "tag" }, "sem classificação") : i.category_label) },
+          { label: "Fluxo", cell: (i) => (i.scope === "indefinido" ? h("span", { class: "tag" }, "não definido") : i.scope_label) },
+          { label: "Situação", cell: (i) => [h("span", { class: "tag", dataset: { tone: i.approval_status === "approved" ? "strong" : i.pending_version ? "accent" : null } },
+            i.approval_label), i.approval_status === "approved" && i.pending_version && h("span", { class: "tag", dataset: { tone: "accent" } }, "nova versão pendente"),
+            i.in_conflict && h("span", { class: "tag", dataset: { tone: "alert" } }, "em conflito")] },
+          { label: "Versão", cell: (i) => i.current_version || "—" },
+          { label: "Fonte", cell: (i) => i.source },
+          { label: "Atualizada", cell: (i) => fmt.dateTime(i.updated_at) }], data.items, open)
+      : filtered ? h("p", { class: "muted" }, "Nenhuma orientação corresponde a esse filtro.")
+        : empty("Base de conhecimento vazia",
+          "Importe os arquivos originais que alimentam o seu notebook: .txt, .md, .docx ou .pdf com texto.",
+          "Cada documento vira uma ou mais orientações pendentes. Nada vale antes de você classificar e aprovar.",
+          "O Cláudio não inventa regra: sem orientação aprovada, ele registra a situação como pendência."));
+  }
+
+  let typing = null;
+  search.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(load, 250); });
+  status.addEventListener("change", load);
+  const onKey = (e) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) closeDrawer(); };
+  document.addEventListener("keydown", onKey);
+  app.listeners.add(load);
+  load();
+  return () => { closeDrawer(); document.removeEventListener("keydown", onKey); };
+}
+
 // ---------------------------------------------------------------- seções de fases futuras
 function later(title, phase, text, needs) {
   return function (page) {
@@ -399,10 +552,7 @@ export const views = {
   configuracoes: settings,
   memoria: later("Memória ainda não disponível", "Fase 5",
     "Aqui ficará o que o Cláudio guarda entre conversas, com a origem de cada lembrança e a opção de apagar."),
-  conhecimento: later("Base de conhecimento ainda vazia", "Fase 6",
-    "Os procedimentos da Controladoria serão importados, versionados e só valerão depois de aprovados por você.",
-    ["Os arquivos originais ou exportações do seu notebook do NotebookLM",
-      "A indicação de quais documentos tratam do fluxo judicial e quais do administrativo"]),
+  conhecimento: knowledge,
   integracoes: later("Nenhuma integração conectada", "Fase 11",
     "Cada integração terá autenticação, permissões, registro de execução e verificação de disponibilidade próprios.",
     ["A definição das fontes autorizadas de intimações", "O token da API do ADVBox",

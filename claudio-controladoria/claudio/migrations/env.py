@@ -23,8 +23,13 @@ def run_migrations_online() -> None:
     engine.dispose()
 
 
+def include_name(name, type_, _parent_names) -> bool:
+    """As tabelas da busca textual (FTS5) são criadas por SQL nas migrações, fora dos modelos."""
+    return not (type_ == "table" and name is not None and name.startswith("knowledge_fts"))
+
+
 def _run(connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata,
+    context.configure(connection=connection, target_metadata=target_metadata, include_name=include_name,
                       render_as_batch=connection.dialect.name == "sqlite", compare_type=True)
     with context.begin_transaction():
         context.run_migrations()

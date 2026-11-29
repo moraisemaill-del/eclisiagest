@@ -13,6 +13,8 @@ dependencies = [
     "sqlalchemy>=2.0.30",
     "alembic>=1.13",
     "pydantic-settings>=2.3",
+    "pypdf>=4",
+    "python-docx>=1.1",
 ]
 
 [project.optional-dependencies]

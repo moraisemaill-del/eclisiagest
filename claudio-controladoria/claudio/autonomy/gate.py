@@ -10,18 +10,21 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from sqlalchemy import or_, select
+
 from claudio.autonomy.control_center import ControlCenter, Grant
 from claudio.core.db import Database
 from claudio.models.enums import (
     ALWAYS_REQUIRE_AUTHORIZATION,
     ApprovalStatus,
     AutonomyPolicy,
+    ConflictStatus,
     KnowledgeScope,
     OpOrigin,
     Panel,
     Sensitivity,
 )
-from claudio.models.knowledge import KnowledgeItem
+from claudio.models.knowledge import KnowledgeConflict, KnowledgeItem
 from claudio.models.settings import ActionPermission
 
 
@@ -104,6 +107,11 @@ class ExecutionGate:
         with self.db.session() as s:
             perm = s.get(ActionPermission, req.action_key)
             item = s.get(KnowledgeItem, req.procedure_item_id) if req.procedure_item_id else None
+            # Conflito aberto na base de conhecimento sobre o procedimento usado também é conflito.
+            kb_conflicts = [] if item is None else list(s.scalars(
+                select(KnowledgeConflict.description).where(
+                    KnowledgeConflict.status == ConflictStatus.OPEN,
+                    or_(KnowledgeConflict.item_a_id == item.id, KnowledgeConflict.item_b_id == item.id))))
 
         # 2. Ação permitida
         sensitive = False
@@ -157,10 +165,11 @@ class ExecutionGate:
         deny |= not has_resp
 
         # 6. Conflito
-        checks.append(Check(6, "sem conflito", not req.conflicts,
-                            "Nenhum conflito." if not req.conflicts
-                            else "Informações conflitantes: " + "; ".join(req.conflicts) + "."))
-        deny |= bool(req.conflicts)
+        conflicts = [*req.conflicts, *kb_conflicts]
+        checks.append(Check(6, "sem conflito", not conflicts,
+                            "Nenhum conflito." if not conflicts
+                            else "Informações conflitantes: " + "; ".join(c.rstrip(".") for c in conflicts) + "."))
+        deny |= bool(conflicts)
 
         # 7. Autorização adicional
         if sensitive and not req.user_authorized:

@@ -145,9 +145,11 @@ class ApprovalStatus(StrEnum):
     APPROVED = "approved"
     REJECTED = "rejected"
     SUPERSEDED = "superseded"
+    REVOKED = "revoked"
 
 
 class KnowledgeCategory(StrEnum):
+    UNCLASSIFIED = "nao_classificado"
     JUDICIAL_PROCEDURE = "procedimento_judicial"
     ADMINISTRATIVE_PROCEDURE = "procedimento_administrativo"
     OPERATIONAL_RULE = "regra_operacional"
@@ -161,6 +163,7 @@ class KnowledgeCategory(StrEnum):
 
 
 class KnowledgeScope(StrEnum):
+    UNDEFINED = "indefinido"
     JUDICIAL = "judicial"
     ADMINISTRATIVE = "administrative"
     GENERAL = "general"
@@ -201,3 +204,38 @@ class TaskStatus(StrEnum):
     IN_PROGRESS = "em_andamento"
     DONE = "concluida"
     CANCELLED = "cancelada"
+
+
+CATEGORY_LABEL = {
+    KnowledgeCategory.UNCLASSIFIED: "Sem classificação",
+    KnowledgeCategory.JUDICIAL_PROCEDURE: "Procedimento judicial",
+    KnowledgeCategory.ADMINISTRATIVE_PROCEDURE: "Procedimento administrativo",
+    KnowledgeCategory.OPERATIONAL_RULE: "Regra operacional",
+    KnowledgeCategory.EXCEPTION: "Exceção",
+    KnowledgeCategory.RESPONSIBILITY: "Responsabilidade",
+    KnowledgeCategory.WORKFLOW: "Fluxo de trabalho",
+    KnowledgeCategory.GUIDANCE: "Orientação",
+    KnowledgeCategory.TEMPLATE: "Modelo",
+    KnowledgeCategory.REFERENCE_DOCUMENT: "Documento de referência",
+    KnowledgeCategory.CHANGE_HISTORY: "Histórico de alterações",
+}
+SCOPE_LABEL = {
+    KnowledgeScope.UNDEFINED: "Não definido",
+    KnowledgeScope.JUDICIAL: "Judicial",
+    KnowledgeScope.ADMINISTRATIVE: "Administrativo",
+    KnowledgeScope.GENERAL: "Geral (os dois fluxos)",
+}
+APPROVAL_LABEL = {
+    ApprovalStatus.DRAFT: "Rascunho",
+    ApprovalStatus.PENDING: "Pendente de aprovação",
+    ApprovalStatus.APPROVED: "Aprovado",
+    ApprovalStatus.REJECTED: "Recusado",
+    ApprovalStatus.SUPERSEDED: "Substituído",
+    ApprovalStatus.REVOKED: "Revogado",
+}
+
+
+class ConflictStatus(StrEnum):
+    OPEN = "open"
+    RESOLVED = "resolved"
+    DISMISSED = "dismissed"
