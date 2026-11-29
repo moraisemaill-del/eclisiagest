@@ -13,6 +13,7 @@ import { fitData, fittedResult, okResult } from '../core/result.js';
 import type { Runtime } from '../core/runtime.js';
 import { READ_ONLY, WRITE_ADDITIVE, registerTool, type ToolContext } from '../core/tools.js';
 import { advboxRequest, type QueryValue } from './client.js';
+import { registerPublicationTools } from './publications.js';
 
 const SETTINGS_CACHE_KEY = 'advbox:settings';
 const SETTINGS_TTL_MS = 5 * 60_000;
@@ -72,8 +73,14 @@ function pageMeta(returned: unknown, limit: number, offset: number, truncated: b
   const meta: Record<string, unknown> = { limit, offset };
   const items = listOf(returned);
   if (items) {
-    const more = truncated || items.length >= limit;
+    // A API informa o total de registros do filtro em `totalCount`.
+    const total =
+      returned !== null && typeof returned === 'object' && !Array.isArray(returned)
+        ? (returned as Record<string, unknown>)['totalCount']
+        : undefined;
+    const more = typeof total === 'number' ? offset + items.length < total : truncated || items.length >= limit;
     meta['itens_nesta_pagina'] = items.length;
+    if (typeof total === 'number') meta['total'] = total;
     meta['pode_haver_mais'] = more;
     if (more) meta['proximo_offset'] = offset + items.length;
   }
@@ -156,7 +163,7 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
     name: 'advbox_configuracoes',
     title: 'ADVBOX: configurações e IDs da conta',
     description:
-      'Devolve as configurações da conta ADVBOX: usuários (users), origens de clientes (origins), tipos de tarefa (tasks), etapas/fases (stages), tipos de processo (type_lawsuits) e dados financeiros (bancos, categorias, centros de custo, setores). ' +
+      'Devolve as configurações da conta ADVBOX: usuários (users), origens de clientes (origins), tipos de tarefa (tasks), etapas/fases (stages), tipos de processo (lawsuit_types) e dados financeiros (financial: banks, categories, cost_centers, departments). ' +
       'USE PRIMEIRO sempre que precisar de um ID para criar ou filtrar algo (users_id, stages_id, type_lawsuits_id, customers_origins_id, tasks_id, categories_id, debit_account, cost_centers_id). ' +
       'O resultado fica em cache por 5 minutos; use `secoes` para trazer só as partes necessárias.',
     shape: {
@@ -312,6 +319,54 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
     },
   });
 
+  registerTool(server, ctx, {
+    name: 'advbox_atualizar_cliente',
+    title: 'ADVBOX: atualizar cliente',
+    description:
+      'Atualiza dados de um cliente existente no ADVBOX. Envie apenas os campos que devem mudar. Confirme as alterações com o usuário antes de enviar.',
+    shape: {
+      id: id('ID do cliente a atualizar.'),
+      name: text('Nome completo.', 200).optional(),
+      identification: text('CPF ou CNPJ.', 30).optional(),
+      document: text('Documento de registro (RG etc.).', 40).optional(),
+      email: z.string().trim().email().max(200).optional().describe('E-mail.'),
+      phone: text('Telefone fixo.', 30).optional(),
+      cellphone: text('Celular.', 30).optional(),
+      birthdate: dateIn('Data de nascimento.').optional(),
+      occupation: text('Profissão.', 120).optional(),
+      postalcode: text('CEP.', 12).optional(),
+      city: text('Cidade.', 120).optional(),
+      state: text('Estado (UF).', 40).optional(),
+      notes: text('Observações.', 5000).optional(),
+      campos_adicionais: extras,
+    },
+    minRole: 'operador',
+    annotations: { ...WRITE_ADDITIVE, idempotentHint: true },
+    handler: async (args, _ctx, extra) => {
+      const body = mergeBody(args.campos_adicionais, {
+        name: args.name,
+        identification: args.identification,
+        document: args.document,
+        email: args.email,
+        phone: args.phone,
+        cellphone: args.cellphone,
+        birthdate: optionalDate(args.birthdate, 'birthdate', 'iso'),
+        occupation: args.occupation,
+        postalcode: args.postalcode,
+        city: args.city,
+        state: args.state,
+        notes: args.notes,
+      });
+      if (Object.keys(body).length === 0) {
+        throw new AppError('validacao', 'Informe ao menos um campo para atualizar.', { service: 'servidor' });
+      }
+      return okResult(
+        (await advboxRequest(rt, { method: 'PUT', path: `/customers/${args.id}`, body, signal: extra.signal })).data,
+        max,
+      );
+    },
+  });
+
   // --- Processos -----------------------------------------------------------
   registerTool(server, ctx, {
     name: 'advbox_listar_processos',
@@ -323,8 +378,8 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
       process_number: text('Número do processo.', 60).optional(),
       protocol_number: text('Número de protocolo.', 60).optional(),
       customer_id: id('ID do cliente vinculado.').optional(),
-      group: text('Grupo de processo (valor de `group` em type_lawsuits de advbox_configuracoes).', 120).optional(),
-      type: text('Tipo de processo (nome ou ID, conforme advbox_configuracoes → type_lawsuits).', 120).optional(),
+      group: text('Grupo de processo (valor de `group` em lawsuit_types de advbox_configuracoes).', 120).optional(),
+      type: text('Tipo de processo (nome ou ID, conforme advbox_configuracoes → lawsuit_types).', 120).optional(),
       responsible: text('Responsável (nome ou ID de usuário).', 120).optional(),
       stage: text('Etapa/fase (nome ou ID, conforme advbox_configuracoes → stages).', 120).optional(),
       step: text('Passo do funil (ex.: MARKETING, NEGOCIACAO, CONSULTORIA).', 60).optional(),
@@ -375,7 +430,7 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
       users_id: id('ID do usuário responsável.'),
       customers_id: z.array(id('ID de cliente.')).min(1).max(50).describe('IDs dos clientes vinculados ao processo.'),
       stages_id: id('ID da etapa/fase (advbox_configuracoes → stages).'),
-      type_lawsuits_id: id('ID do tipo de processo (advbox_configuracoes → type_lawsuits).'),
+      type_lawsuits_id: id('ID do tipo de processo (advbox_configuracoes → lawsuit_types).'),
       process_number: text('Número do processo.', 60).optional(),
       protocol_number: text('Número de protocolo.', 60).optional(),
       folder: text('Pasta.', 120).optional(),
@@ -446,7 +501,7 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
     name: 'advbox_ultimas_movimentacoes',
     title: 'ADVBOX: últimas movimentações',
     description:
-      'Lista as movimentações mais recentes dos processos da conta (visão geral do que andou). Para as movimentações de um processo específico use advbox_movimentacoes_processo.',
+      'Lista as movimentações mais recentes dos processos da conta (visão geral do que andou). Aceita `filtros` como lawsuit_id e process_number. Para as movimentações de um processo específico use advbox_movimentacoes_processo; para intimações use advbox_novas_intimacoes.',
     shape: {
       limit: limitField(100),
       offset: offsetField,
@@ -487,19 +542,7 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
       ),
   });
 
-  registerTool(server, ctx, {
-    name: 'advbox_publicacoes_processo',
-    title: 'ADVBOX: publicações de um processo',
-    description: 'Lista as publicações (diários/intimações) vinculadas a um processo do ADVBOX.',
-    shape: { lawsuit_id: id('ID interno do processo.') },
-    minRole: 'leitura',
-    annotations: READ_ONLY,
-    handler: async (args, _ctx, extra) =>
-      okResult(
-        (await advboxRequest(rt, { method: 'GET', path: `/publications/${args.lawsuit_id}`, signal: extra.signal })).data,
-        max,
-      ),
-  });
+  registerPublicationTools(server, ctx);
 
   registerTool(server, ctx, {
     name: 'advbox_historico_tarefas_processo',
@@ -715,6 +758,17 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
   });
 
   registerTool(server, ctx, {
+    name: 'advbox_obter_transacao',
+    title: 'ADVBOX: obter lançamento financeiro por ID',
+    description: 'Devolve os dados de um lançamento financeiro do ADVBOX pelo ID.',
+    shape: { id: id('ID do lançamento.') },
+    minRole: 'leitura',
+    annotations: READ_ONLY,
+    handler: async (args, _ctx, extra) =>
+      okResult((await advboxRequest(rt, { method: 'GET', path: `/transactions/${args.id}`, signal: extra.signal })).data, max),
+  });
+
+  registerTool(server, ctx, {
     name: 'advbox_criar_transacao',
     title: 'ADVBOX: criar lançamento financeiro',
     description:
@@ -725,7 +779,7 @@ export function registerAdvboxTools(server: McpServer, ctx: ToolContext): void {
       amount: z.coerce.number().positive().max(1_000_000_000).describe('Valor em reais (ex.: 1234.90).'),
       date_due: dateIn('Data de vencimento.'),
       users_id: id('ID do usuário responsável.'),
-      debit_account: id('ID da conta bancária (advbox_configuracoes → bancos).'),
+      debit_account: id('ID da conta bancária (advbox_configuracoes → financial.banks).'),
       categories_id: id('ID da categoria financeira (deve ser do mesmo tipo de entry_type).'),
       cost_centers_id: id('ID do centro de custo.'),
       customers_id: id('ID do cliente.').optional(),

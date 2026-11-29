@@ -155,16 +155,35 @@ Quem não tem o papel **nem enxerga** a ferramenta. E mesmo que tente chamá-la,
 | `advbox_configuracoes` | IDs da conta: usuários, etapas, tipos de processo, origens, tipos de tarefa, financeiro | leitura |
 | `advbox_listar_clientes` · `advbox_obter_cliente` · `advbox_listar_aniversariantes` | Busca e consulta de clientes | leitura |
 | `advbox_listar_processos` · `advbox_obter_processo` | Busca e consulta de processos | leitura |
-| `advbox_ultimas_movimentacoes` · `advbox_movimentacoes_processo` · `advbox_publicacoes_processo` · `advbox_historico_tarefas_processo` | Andamentos, publicações e histórico | leitura |
+| `advbox_novas_intimacoes` | **Monitoramento de intimações:** o que chegou desde a última verificação, com tribunal, prazo e resumo | leitura |
+| `advbox_listar_publicacoes` | Publicações/intimações por processo ou período; texto na íntegra por `ids` | leitura |
+| `advbox_ultimas_movimentacoes` · `advbox_movimentacoes_processo` · `advbox_historico_tarefas_processo` | Andamentos e histórico de tarefas | leitura |
 | `advbox_listar_tarefas` | Tarefas, compromissos e prazos | leitura |
-| `advbox_listar_transacoes` | Lançamentos financeiros | leitura |
+| `advbox_listar_transacoes` · `advbox_obter_transacao` | Lançamentos financeiros | leitura |
 | `advbox_consulta_avancada` | GET em qualquer rota da API ainda sem ferramenta própria | leitura |
-| `advbox_criar_cliente` | Cadastra cliente | operador |
+| `advbox_criar_cliente` · `advbox_atualizar_cliente` | Cadastra e atualiza cliente | operador |
 | `advbox_criar_processo` · `advbox_atualizar_processo` | Cria e atualiza processo | operador |
 | `advbox_criar_movimentacao` | Registra andamento manual | operador |
 | `advbox_criar_tarefa` | Cria tarefa/prazo | operador |
 | `advbox_criar_transacao` · `advbox_atualizar_transacao` | Lança e atualiza receitas/despesas | operador |
 | `advbox_escrita_avancada` | POST/PUT em qualquer rota ainda sem ferramenta própria | operador |
+
+#### Intimações no ADVBOX
+
+O ADVBOX recebe as publicações judiciais em lote, de madrugada (por volta de 1h, horário de Brasília). Por isso "observar intimações" significa ler o que chegou desde a última verificação:
+
+1. `advbox_novas_intimacoes` devolve as novas, da mais antiga para a mais recente, com um **cursor**.
+2. Na verificação seguinte, o cursor é passado de volta e só vem o que chegou depois — sem repetir e sem pular.
+3. Para tratar uma intimação: texto completo com `advbox_listar_publicacoes` (`ids` + `texto: "completo"`), prazo com `advbox_criar_tarefa`, e cadastro do processo com `advbox_criar_processo` quando ele ainda não existir no ADVBOX.
+
+Exemplo de pedido ao Claude: **"Veja as intimações novas do ADVBOX, resuma por advogado e me diga quais têm prazo correndo."**
+
+Limites da própria API do ADVBOX, confirmados em teste:
+
+- Consulta por período cobre no máximo **31 dias** por vez (por processo não há esse limite).
+- **Não é possível marcar uma publicação como concluída pela API** (a rota só aceita leitura); isso continua sendo feito na tela do ADVBOX.
+- A edição de tarefas existentes não está disponível para o token de API.
+- A API não envia avisos (webhooks). O "aviso quando chegar" é feito por uma verificação agendada — uma por manhã já cobre o lote da madrugada.
 
 ### LegalMail
 
@@ -305,7 +324,9 @@ Endpoints novos entram automaticamente com a regra padrão (GET = leitura; POST/
 
 ## O que foi e o que não foi validado
 
-**Validado por testes automatizados** (139 testes): configuração, autenticação, papéis, confirmação em duas etapas, controle de ritmo, tratamento de cada código de erro das duas APIs, uploads, cortes de resposta e o protocolo MCP de ponta a ponta com o cliente oficial do SDK — em HTTP, em stdio e no runtime real do Cloudflare Workers (workerd) rodando localmente.
+**Validado por testes automatizados** (157 testes): configuração, autenticação, papéis, confirmação em duas etapas, controle de ritmo, tratamento de cada código de erro das duas APIs, uploads, cortes de resposta, monitoramento de intimações e o protocolo MCP de ponta a ponta com o cliente oficial do SDK — em HTTP, em stdio e no runtime real do Cloudflare Workers (workerd) rodando localmente.
+
+**Validado contra a API real do ADVBOX (somente leitura):** todas as ferramentas de consulta foram executadas pelo servidor contra a conta do escritório — configurações, clientes, processos, movimentações, histórico, tarefas, lançamentos e intimações (inclusive uma varredura completa pelo cursor, que fechou com o total informado pela API). As rotas e os filtros foram conferidos um a um; o que a API real mostrou diferente da fonte inicial foi corrigido (rota de publicações, chave `lawsuit_types`, total de registros na paginação).
 
 **Revisão independente:** o código passou por uma revisão separada de segurança e correção. Ela não encontrou brecha de autenticação nem de papéis e apontou 10 defeitos, todos corrigidos e cobertos por testes de regressão (`test/review.test.ts`).
 
@@ -313,6 +334,9 @@ Endpoints novos entram automaticamente com a regra padrão (GET = leitura; POST/
 
 **Contrato do LegalMail:** vem do OpenAPI oficial publicado pela própria LegalMail e do guia oficial para agentes de IA.
 
-**Contrato do ADVBOX — atenção:** a documentação oficial da API do ADVBOX fica atrás de login e não pôde ser lida durante o desenvolvimento. As rotas e os campos foram levantados do conector de comunidade `n8n-nodes-advbox` (que segue a documentação oficial) e conferidos contra o comportamento público da API (autenticação Bearer, limite de 30 requisições por minuto). As rotas `/last_movements` e `/publications/{id}` não constam nessa fonte e foram incluídas com base no conector ADVBOX já existente no mercado.
+**Ainda não executado contra a API real:**
 
-Nenhuma chamada foi feita às APIs reais com credenciais do escritório. **Antes de liberar para a equipe, rode `npm run smoke`** e teste uma consulta de cada tipo. Se alguma rota do ADVBOX responder diferente do esperado, o erro virá estruturado (`nao_encontrado` ou `validacao`, com o detalhe devolvido pela API) e o ajuste é localizado em `src/advbox/tools.ts`.
+- **Escritas no ADVBOX** (criar/atualizar cliente, processo, tarefa, movimentação e lançamento). Nada foi criado nem alterado na conta durante os testes. As rotas existem (confirmado sem alterar dados), mas os nomes dos campos de envio vêm do conector de comunidade `n8n-nodes-advbox`. Faça o primeiro uso de cada uma com um registro de teste; se a API recusar um campo, o erro vem estruturado com o detalhe devolvido por ela.
+- **LegalMail inteiro.** O contrato vem do OpenAPI oficial e do guia oficial para agentes, mas nenhuma chamada real foi feita (não havia chave).
+
+**Antes de liberar para a equipe, rode `npm run smoke`** e teste uma consulta de cada tipo.

@@ -36,7 +36,7 @@ describe('ADVBOX: leituras', () => {
     const result = await session.call('advbox_listar_clientes', { name: 'Maria', created_start: '01/02/2026' });
     expect(result.isError).toBe(false);
     expect(result.payload.dados.data[0].id).toBe(7);
-    expect(result.payload.meta).toMatchObject({ limit: 20, offset: 0, itens_nesta_pagina: 1, pode_haver_mais: false });
+    expect(result.payload.meta).toMatchObject({ limit: 20, offset: 0, itens_nesta_pagina: 1, total: 1, pode_haver_mais: false });
     const call = upstream.last;
     expect(call.method).toBe('GET');
     expect(`${call.url.origin}${call.url.pathname}`).toBe('https://app.advbox.com.br/api/v1/customers');
@@ -83,8 +83,6 @@ describe('ADVBOX: leituras', () => {
     upstream.always(() => jsonResponse([]));
     await session.call('advbox_movimentacoes_processo', { lawsuit_id: 9, origin: 'tribunal' });
     expect(upstream.last.url.pathname + upstream.last.url.search).toBe('/api/v1/movements/9?origin=tribunal');
-    await session.call('advbox_publicacoes_processo', { lawsuit_id: 9 });
-    expect(upstream.last.url.pathname).toBe('/api/v1/publications/9');
     await session.call('advbox_historico_tarefas_processo', { lawsuit_id: 9, status: 'pending' });
     expect(upstream.last.url.pathname + upstream.last.url.search).toBe('/api/v1/history/9?status=pending');
     await session.call('advbox_ultimas_movimentacoes', { limit: 5, filtros: { lawsuit_id: 3 } });

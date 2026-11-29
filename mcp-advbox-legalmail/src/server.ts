@@ -22,7 +22,8 @@ function buildInstructions(rt: Runtime, principal: Principal): string {
   ];
   if (rt.config.advbox) {
     sections.push(
-      'ADVBOX: use advbox_configuracoes para obter IDs (usuários, etapas, tipos de processo, origens, tipos de tarefa, categorias financeiras). Datas sempre em AAAA-MM-DD. Listas são paginadas por `limit`/`offset` (veja `meta.pode_haver_mais`). O ID interno do processo é diferente do número CNJ: para achar pelo número use advbox_listar_processos com `process_number`. Limite da API: cerca de 30 requisições por minuto — evite varreduras amplas.',
+      'ADVBOX: use advbox_configuracoes para obter IDs (usuários, etapas, tipos de processo, origens, tipos de tarefa, categorias financeiras). Datas sempre em AAAA-MM-DD. Listas são paginadas por `limit`/`offset` (veja `meta.total` e `meta.pode_haver_mais`). O ID interno do processo é diferente do número CNJ: para achar pelo número use advbox_listar_processos com `process_number`. Limite da API: 30 requisições por minuto — evite varreduras amplas. ' +
+        'INTIMAÇÕES: advbox_novas_intimacoes é a ferramenta de monitoramento — as publicações chegam ao ADVBOX em lote, de madrugada. Quando o usuário pedir para ver/tratar intimações, comece por ela; para cada uma, apresente tribunal, processo, prazo e resumo do teor, e proponha a providência (tarefa com prazo, cadastro do processo quando não existir). Nunca calcule prazo processual por conta própria como definitivo: apresente o início do prazo informado e peça a conferência do advogado.',
     );
   }
   if (rt.config.legalmail) {

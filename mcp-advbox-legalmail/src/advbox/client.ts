@@ -63,12 +63,13 @@ function toError(result: UpstreamResult): AppError {
     case 401:
       return new AppError('autenticacao', 'O ADVBOX recusou o token de API.', {
         ...base,
-        hint: 'O administrador do servidor deve conferir a variável ADVBOX_API_TOKEN (token gerado no ADVBOX).',
+        hint:
+          'Se o erro ocorre em todas as ferramentas, o administrador deve conferir a variável ADVBOX_API_TOKEN. A API do ADVBOX também responde 401 para ROTAS QUE NÃO EXISTEM — em advbox_consulta_avancada/advbox_escrita_avancada, confira o caminho.',
       });
     case 403:
       return new AppError('permissao', 'O ADVBOX negou acesso a este recurso.', {
         ...base,
-        hint: 'Verifique no ADVBOX as permissões do token e se há restrição de IPs autorizados para a chave de API.',
+        hint: 'Não é erro transitório: não repita. A rota pode não estar disponível para este tipo de token (ex.: edição de tarefas), ou há restrição de permissões/IPs autorizados na chave de API do ADVBOX.',
       });
     case 404:
       return new AppError('nao_encontrado', 'Registro ou rota não encontrada no ADVBOX.', {
