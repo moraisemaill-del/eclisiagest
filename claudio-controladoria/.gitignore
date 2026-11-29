@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+# Dados locais nunca vão para o repositório (banco, backups, logs, segredos)
+data/
+*.db
+*.db-wal
+*.db-shm
+.env
+!.env.example
+test-results/
