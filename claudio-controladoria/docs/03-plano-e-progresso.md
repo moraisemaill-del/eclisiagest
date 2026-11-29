@@ -93,4 +93,3 @@ de credenciais; verificação de disponibilidade; indisponibilidade isolada por 
 | Fase 6 | Arquivos originais ou exportações do notebook; indicação do que é judicial e do que é administrativo |
 | Fases 7, 8 e 11 | Lista das fontes autorizadas de intimações (ADVBox, diário eletrônico, e-mail, outras) |
 | Fases 3 e 10 | O computador Windows conectado, com microfone |
-| Salvar o código | Permissão de escrita do Claude no repositório (o envio ao GitHub foi recusado com erro 403) |

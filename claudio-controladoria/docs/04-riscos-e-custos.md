@@ -15,7 +15,6 @@
 | Queda de energia no meio de uma operação | Trabalho pela metade em sistema externo | Operações têm chave de idempotência e etapas; ao reiniciar, o que estava em execução vira "interrompida, precisa de tratamento", com o número de etapas feitas. |
 | Alguém edita o arquivo do banco por fora | Adulteração de histórico | A cadeia de hashes denuncia. Não impede quem tem acesso ao disco: backup externo periódico é a defesa real. |
 | Projeto dentro do repositório de outro sistema | Confusão de histórico e permissões | Mover para repositório próprio. |
-| Código ainda não está no GitHub | Perda do trabalho se o contêiner expirar | O envio foi recusado por falta de permissão. Há commits locais e um arquivo compactado entregue ao usuário. |
 
 ## Custos
 
