@@ -1,8 +1,18 @@
 node_modules/
-build/
 dist/
+release/
 coverage/
+.vs/
+.vscode/*
+!.vscode/extensions.json
 .DS_Store
 *.log
 .env*
 !.env.example
+
+# Dados reais NUNCA entram no repositório (LGPD)
+*.xlsx
+*.csv
+*.pdf
+dados_*.json
+backup*/

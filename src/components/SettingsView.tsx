@@ -169,7 +169,7 @@ export const SettingsView: React.FC = () => {
                 Alterar logotipo
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/png,image/jpeg,image/webp"
                   onChange={handleLogoUpload}
                   className="hidden"
                 />

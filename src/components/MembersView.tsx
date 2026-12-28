@@ -553,7 +553,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
               Enviar fotografia (máx. 250 KB)
               <input
                 type="file"
-                accept="image/*"
+                accept="image/png,image/jpeg,image/webp"
                 onChange={handlePhotoUpload}
                 className="hidden"
               />

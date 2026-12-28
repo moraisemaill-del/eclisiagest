@@ -7,7 +7,6 @@ import {
   History,
   FileSpreadsheet,
   FileText,
-  Trash2,
   Eye,
   Paperclip,
 } from 'lucide-react';
@@ -21,7 +20,6 @@ import { useAuth } from '../contexts/AuthContext.tsx';
 import {
   submitAccountabilityReport,
   reviewAccountabilityReport,
-  deleteAccountabilityReport,
 } from '../services/firestoreService.ts';
 import {
   exportAccountabilitySpreadsheet,
@@ -35,7 +33,6 @@ import {
   MONTH_NAMES_PT,
 } from '../lib/formatters.ts';
 import { Modal } from './ui/Modal.tsx';
-import { ConfirmDeleteModal } from './ui/ConfirmDeleteModal.tsx';
 
 interface AccountabilityViewProps {
   accountability: AccountabilityReport[];
@@ -73,11 +70,8 @@ export const AccountabilityView: React.FC<AccountabilityViewProps> = ({
     useState<AccountabilityReport | null>(null);
   const [inspectReport, setInspectReport] =
     useState<AccountabilityReport | null>(null);
-  const [deleteTarget, setDeleteTarget] =
-    useState<AccountabilityReport | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
-  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -210,28 +204,6 @@ export const AccountabilityView: React.FC<AccountabilityViewProps> = ({
       setError(err?.message || 'Erro ao atualizar prestação de contas.');
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handleDeleteReport = async () => {
-    if (!firebaseUser || !userProfile || !deleteTarget) return;
-    setDeleting(true);
-    setError(null);
-    try {
-      const label = `${getCongName(deleteTarget.congregationId)} (${
-        MONTH_NAMES_PT[deleteTarget.month - 1]
-      }/${deleteTarget.year})`;
-      await deleteAccountabilityReport(deleteTarget.id, label, {
-        uid: firebaseUser.uid,
-        name: userProfile.name,
-        email: userProfile.email,
-      });
-      setDeleteTarget(null);
-      setSuccessMsg(`Prestação de contas "${label}" excluída com sucesso.`);
-    } catch (err: any) {
-      setError(err?.message || 'Erro ao excluir prestação de contas.');
-    } finally {
-      setDeleting(false);
     }
   };
 
@@ -720,16 +692,6 @@ export const AccountabilityView: React.FC<AccountabilityViewProps> = ({
                               </button>
                             )}
 
-                          {isSedeAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(rep)}
-                              className="p-1.5 rounded-lg text-[#64748B] hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                              title="Excluir prestação de contas"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -891,6 +853,13 @@ export const AccountabilityView: React.FC<AccountabilityViewProps> = ({
                           <a
                             href={t.receiptUrl}
                             download={t.receiptName || 'comprovante'}
+                            onClick={(e) => {
+                              // No programa desktop, abre no visualizador do Windows.
+                              if (window.ecclesiaDesktop?.openDataUrl && t.receiptUrl) {
+                                e.preventDefault();
+                                window.ecclesiaDesktop.openDataUrl(t.receiptUrl);
+                              }
+                            }}
                             className="inline-flex items-center gap-1 text-[#1565C0] hover:underline font-medium"
                           >
                             <Paperclip className="w-3.5 h-3.5" />
@@ -935,22 +904,6 @@ export const AccountabilityView: React.FC<AccountabilityViewProps> = ({
         </div>
       </Modal>
 
-      {/* Confirm Delete Modal */}
-      <ConfirmDeleteModal
-        isOpen={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
-        onConfirm={handleDeleteReport}
-        title="Excluir Prestação de Contas"
-        itemName={
-          deleteTarget
-            ? `${getCongName(deleteTarget.congregationId)} — ${
-                MONTH_NAMES_PT[deleteTarget.month - 1]
-              }/${deleteTarget.year}`
-            : ''
-        }
-        description="Os lançamentos financeiros do mês permanecerão preservados no módulo Financeiro, mas o registro de fechamento desta prestação será removido."
-        loading={deleting}
-      />
     </div>
   );
 };

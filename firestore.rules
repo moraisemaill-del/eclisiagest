@@ -1,69 +1,81 @@
 rules_version = '2';
 
+// =============================================================================
+// EcclesiaGest — Regras de segurança do Cloud Firestore
+// Revisadas na auditoria de segurança de 28/12/2026 (ver SECURITY.md).
+// Princípios:
+//   * negar por padrão;
+//   * ninguém se autopromove: perfil só nasce de convite (com e-mail verificado),
+//     criado pela Sede, ou no bootstrap único da instituição;
+//   * isolamento por congregação também na ESCRITA (origem e destino);
+//   * prestação de contas é uma máquina de estados (sem autoaprovação);
+//   * lançamento financeiro não se apaga nem se altera depois do fechamento:
+//     correção é feita por estorno;
+//   * log de auditoria imutável, gravado pelo próprio autor, com hora do servidor.
+// =============================================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Global default-deny safety net
+    // Rede de segurança: tudo o que não estiver liberado abaixo é negado.
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // --- Primitive Helpers ---
-    function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    // --- Identidade ---
+    function isSignedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function emailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function authEmail() { return request.auth.token.email.lower(); }
+    function userPath(id) { return /databases/$(database)/documents/users/$(id); }
+    function invitePath(e) { return /databases/$(database)/documents/userInvites/$(e); }
+    function instPath() { return /databases/$(database)/documents/institutions/main; }
+
+    function userExists() { return isSignedIn() && exists(userPath(uid())); }
+    function getUserDoc() { return get(userPath(uid())).data; }
+    function isActiveUser() { return userExists() && getUserDoc().active == true; }
+    function perm(p) {
+      return isActiveUser() && getUserDoc().permissions.get(p, false) == true;
     }
 
-    function incoming() {
-      return request.resource.data;
-    }
-
-    function existing() {
-      return resource.data;
-    }
-
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerifiedEmail() {
-      return request.auth != null;
-    }
-
-    function userExists() {
-      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
-    }
-
-    function getUserDoc() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
-    }
-
-    function isActiveUser() {
-      return isSignedIn() && userExists() && getUserDoc().active == true;
-    }
-
+    // Sede = perfil ativo com papel de Sede. Nenhum e-mail fixo dá acesso.
     function isSedeAdmin() {
-      return isSignedIn() && (
-        request.auth.token.email == 'moraisemaill@gmail.com' ||
-        request.auth.token.email == 'suaigreja@gmail.com' ||
-        (userExists() && getUserDoc().active == true && (
-          getUserDoc().role == 'administrador_geral' ||
-          getUserDoc().role == 'presidente_geral'
-        ))
-      );
+      return isActiveUser() &&
+        getUserDoc().role in ['administrador_geral', 'presidente_geral'];
+    }
+
+    // Usado SOMENTE no bootstrap inicial (instituição + 1º administrador).
+    function isBootstrapOwner() {
+      return emailVerified() && authEmail() == 'moraisemaill@gmail.com';
     }
 
     function isSupervisorFor(congId) {
       return isActiveUser() &&
         getUserDoc().role == 'supervisor' &&
-        (getUserDoc().supervisedCongregationIds is list) &&
-        (congId in getUserDoc().supervisedCongregationIds);
+        getUserDoc().get('supervisedCongregationIds', []) is list &&
+        congId in getUserDoc().get('supervisedCongregationIds', []);
+    }
+
+    function isLocalOf(congId) {
+      return isActiveUser() &&
+        getUserDoc().get('congregationId', '') == congId &&
+        congId != '';
     }
 
     function canAccessCongregation(congId) {
-      return isSedeAdmin() ||
-        isSupervisorFor(congId) ||
-        (isActiveUser() && getUserDoc().congregationId == congId);
+      return congId is string &&
+        (isSedeAdmin() || isSupervisorFor(congId) || isLocalOf(congId));
     }
+
+    // --- Primitivas ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function changed() { return incoming().diff(existing()).affectedKeys(); }
 
     function isValidString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
@@ -71,6 +83,44 @@ service cloud.firestore {
 
     function isOptionalString(data, field, maxLen) {
       return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Imagens/comprovantes: só data URL de tipos permitidos (sem links externos).
+    function isOptionalImage(data, field) {
+      return !(field in data) || data[field] == '' ||
+        (data[field] is string &&
+         data[field].matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
+    function isOptionalReceipt(data, field) {
+      return !(field in data) || data[field] == '' ||
+        (data[field] is string &&
+         data[field].matches('^data:(image/(png|jpeg|webp)|application/pdf);base64,[A-Za-z0-9+/=]+$'));
+    }
+
+    function dateMatchesPeriod(d) {
+      return d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        int(d.date.split('-')[0]) == d.year &&
+        int(d.date.split('-')[1]) == d.month;
+    }
+
+    // Prestação do mês: id fixo "<congregação>_<ano>_<mês>".
+    function reportPath(congId, y, m) {
+      return /databases/$(database)/documents/accountability/$(congId + '_' + string(y) + '_' + string(m));
+    }
+    // Período aberto = ainda não há prestação, ou ela voltou para correção.
+    function periodOpen(congId, y, m) {
+      return !exists(reportPath(congId, y, m)) ||
+        get(reportPath(congId, y, m)).data.status in ['Em preenchimento', 'Devolvida'];
+    }
+
+    function inviteMatches(inv, d) {
+      return d.email == inv.email &&
+        d.role == inv.role &&
+        d.permissions == inv.permissions &&
+        d.active == inv.active &&
+        d.get('congregationId', '') == inv.get('congregationId', '') &&
+        d.get('supervisedCongregationIds', []) == inv.get('supervisedCongregationIds', []) &&
+        d.get('departmentId', '') == inv.get('departmentId', '');
     }
 
     // --- Entity Validation Helpers ---
@@ -320,8 +370,8 @@ service cloud.firestore {
     }
 
     function isValidAuditLog(data) {
-      return data.keys().hasAll(['userId', 'userName', 'action', 'module', 'details', 'createdAt']) &&
-        data.keys().hasOnly(['userId', 'userName', 'userEmail', 'action', 'module', 'targetId', 'details', 'createdAt']) &&
+      return data.keys().hasAll(['userId', 'userName', 'action', 'module', 'details', 'createdAt', 'serverTime']) &&
+        data.keys().hasOnly(['userId', 'userName', 'userEmail', 'action', 'module', 'targetId', 'details', 'createdAt', 'serverTime']) &&
         isValidString(data.userId, 1, 128) &&
         isValidString(data.userName, 1, 150) &&
         isValidString(data.action, 2, 100) &&
@@ -332,107 +382,147 @@ service cloud.firestore {
         isOptionalString(data, 'targetId', 128);
     }
 
-    // --- Collection Rules ---
+    // --- Regras por coleção ---
 
     match /institutions/{institutionId} {
+      // Leitura necessária antes de o perfil existir (tela de convite/bootstrap).
       allow get: if isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isSignedIn() &&
-        isVerifiedEmail() &&
-        institutionId == 'main' &&
-        !exists(/databases/$(database)/documents/institutions/main) &&
+      allow list: if false;
+      allow create: if institutionId == 'main' &&
+        isBootstrapOwner() &&
+        !exists(instPath()) &&
         isValidInstitution(incoming()) &&
-        incoming().initializedByUid == request.auth.uid;
-      allow update: if isSedeAdmin() &&
-        institutionId == 'main' &&
+        isOptionalImage(incoming(), 'logoUrl') &&
+        incoming().initializedByUid == uid() &&
+        existsAfter(userPath(uid())) &&
+        getAfter(userPath(uid())).data.role == 'administrador_geral';
+      allow update: if institutionId == 'main' &&
+        isSedeAdmin() &&
         isValidInstitution(incoming()) &&
+        isOptionalImage(incoming(), 'logoUrl') &&
         incoming().initializedByUid == existing().initializedByUid &&
         incoming().createdAt == existing().createdAt;
       allow delete: if false;
     }
 
     match /users/{userId} {
-      allow get: if isSignedIn() && (request.auth.uid == userId || isSedeAdmin());
-      allow list: if isSedeAdmin() || (isActiveUser() && getUserDoc().permissions.manageUsers == true);
-      allow create: if isSignedIn() &&
-        isVerifiedEmail() &&
-        isValidId(userId) &&
+      allow get: if isSignedIn() && (uid() == userId || isSedeAdmin());
+      allow list: if isSedeAdmin();
+      allow create: if isValidId(userId) &&
         isValidUserProfile(incoming()) &&
+        incoming().get('uid', userId) == userId &&
         (
-          (userId == request.auth.uid && !exists(/databases/$(database)/documents/users/$(request.auth.uid)) && incoming().active == true) ||
-          (userId == request.auth.uid && exists(/databases/$(database)/documents/userInvites/$(request.auth.token.email)) && incoming().email == request.auth.token.email) ||
-          isSedeAdmin()
+          // 1) A Sede cria o perfil de outra pessoa.
+          (isSedeAdmin() && userId != uid()) ||
+          // 2) Resgate de convite: e-mail verificado e perfil idêntico ao convite.
+          (userId == uid() &&
+            emailVerified() &&
+            incoming().email == authEmail() &&
+            exists(invitePath(authEmail())) &&
+            inviteMatches(get(invitePath(authEmail())).data, incoming())) ||
+          // 3) Bootstrap único: dono verificado, no mesmo lote da instituição.
+          (userId == uid() &&
+            isBootstrapOwner() &&
+            !exists(instPath()) &&
+            existsAfter(instPath()) &&
+            getAfter(instPath()).data.initializedByUid == uid() &&
+            incoming().role == 'administrador_geral' &&
+            incoming().active == true)
         );
       allow update: if isSedeAdmin() &&
-        isValidId(userId) &&
         isValidUserProfile(incoming()) &&
-        incoming().createdAt == existing().createdAt;
-      allow delete: if isSedeAdmin() && userId != request.auth.uid;
+        incoming().createdAt == existing().createdAt &&
+        incoming().email == existing().email &&
+        incoming().get('uid', userId) == existing().get('uid', userId) &&
+        // Ninguém altera o próprio papel, status ou permissões.
+        (userId != uid() ||
+          (incoming().role == existing().role &&
+           incoming().active == existing().active &&
+           incoming().permissions == existing().permissions));
+      allow delete: if isSedeAdmin() && userId != uid();
     }
 
     match /userInvites/{inviteEmail} {
-      allow get: if isSignedIn() && isVerifiedEmail() && (request.auth.token.email == inviteEmail || isSedeAdmin());
-      allow list: if isSedeAdmin() || (isActiveUser() && getUserDoc().permissions.manageUsers == true);
-      allow create, update: if isSedeAdmin() && isValidUserProfile(incoming());
-      allow delete: if isSedeAdmin() || (isSignedIn() && isVerifiedEmail() && request.auth.token.email == inviteEmail);
+      allow get: if isSedeAdmin() || (emailVerified() && authEmail() == inviteEmail);
+      allow list: if isSedeAdmin();
+      allow create, update: if isSedeAdmin() &&
+        isValidUserProfile(incoming()) &&
+        incoming().email == inviteEmail;
+      allow delete: if isSedeAdmin() || (emailVerified() && authEmail() == inviteEmail);
     }
 
     match /congregations/{congregationId} {
       allow get: if isValidId(congregationId) && canAccessCongregation(congregationId);
       allow list: if isActiveUser() && (
         isSedeAdmin() ||
-        (getUserDoc().role == 'supervisor' && (resource.id in getUserDoc().supervisedCongregationIds)) ||
-        (getUserDoc().congregationId == resource.id)
+        (getUserDoc().role == 'supervisor' && (resource.id in getUserDoc().get('supervisedCongregationIds', []))) ||
+        (getUserDoc().get('congregationId', '') == resource.id)
       );
       allow create: if isSedeAdmin() &&
         isValidId(congregationId) &&
         isValidCongregation(incoming());
+      // Supervisor só altera dados de contato; estrutura é da Sede.
       allow update: if isValidId(congregationId) &&
         isValidCongregation(incoming()) &&
         incoming().createdAt == existing().createdAt &&
-        (isSedeAdmin() || isSupervisorFor(congregationId));
+        (isSedeAdmin() ||
+          (isSupervisorFor(congregationId) &&
+           changed().hasOnly(['address', 'city', 'state', 'zipCode', 'phone', 'email', 'pastorName', 'notes', 'updatedAt'])));
       allow delete: if isSedeAdmin() && isValidId(congregationId);
     }
 
     match /supervisors/{supervisorId} {
-      allow get: if isActiveUser() && isValidId(supervisorId);
-      allow list: if isActiveUser();
+      // Dados pessoais: só a Sede, ou o próprio supervisor vinculado.
+      allow get, list: if isSedeAdmin() ||
+        (isActiveUser() && resource.data.get('userUid', '') == uid());
       allow create: if isSedeAdmin() && isValidId(supervisorId) && isValidSupervisor(incoming());
-      allow update: if isSedeAdmin() && isValidId(supervisorId) && isValidSupervisor(incoming()) && incoming().createdAt == existing().createdAt;
+      allow update: if isSedeAdmin() && isValidId(supervisorId) && isValidSupervisor(incoming()) &&
+        incoming().createdAt == existing().createdAt;
       allow delete: if isSedeAdmin() && isValidId(supervisorId);
     }
 
     match /members/{memberId} {
-      allow get: if isValidId(memberId) && canAccessCongregation(existing().congregationId);
-      allow list: if isActiveUser() && (
+      allow get: if isValidId(memberId) &&
+        canAccessCongregation(existing().congregationId) &&
+        (isSedeAdmin() || perm('viewMembers'));
+      allow list: if (isSedeAdmin() || perm('viewMembers')) && (
         isSedeAdmin() ||
-        (getUserDoc().role == 'supervisor' && (resource.data.congregationId in getUserDoc().supervisedCongregationIds)) ||
-        (getUserDoc().congregationId == resource.data.congregationId)
+        (getUserDoc().role == 'supervisor' && (resource.data.congregationId in getUserDoc().get('supervisedCongregationIds', []))) ||
+        (getUserDoc().get('congregationId', '') == resource.data.congregationId)
       );
       allow create: if isValidId(memberId) &&
         isValidMember(incoming()) &&
+        isOptionalImage(incoming(), 'photoUrl') &&
         canAccessCongregation(incoming().congregationId) &&
-        (isSedeAdmin() || getUserDoc().permissions.editMembers == true);
+        (isSedeAdmin() || perm('editMembers'));
+      // Origem E destino precisam ser acessíveis (transferência inclusive).
       allow update: if isValidId(memberId) &&
         isValidMember(incoming()) &&
+        isOptionalImage(incoming(), 'photoUrl') &&
         incoming().createdAt == existing().createdAt &&
         canAccessCongregation(existing().congregationId) &&
-        (isSedeAdmin() || getUserDoc().permissions.editMembers == true);
+        canAccessCongregation(incoming().congregationId) &&
+        (isSedeAdmin() || perm('editMembers'));
       allow delete: if isSedeAdmin() && isValidId(memberId);
     }
 
     match /roles/{roleId} {
-      allow get: if isActiveUser() && isValidId(roleId);
-      allow list: if isActiveUser();
-      allow create: if isActiveUser() &&
-        isValidId(roleId) &&
+      allow get, list: if isActiveUser();
+      // Cargo global = só a Sede. Perfis locais só mexem em cargo da própria congregação.
+      allow create: if isValidId(roleId) &&
         isValidRole(incoming()) &&
-        (isSedeAdmin() || getUserDoc().permissions.manageRoles == true);
-      allow update: if isActiveUser() &&
-        isValidId(roleId) &&
+        (isSedeAdmin() ||
+          (perm('manageRoles') &&
+           incoming().get('congregationId', '') != '' &&
+           canAccessCongregation(incoming().congregationId)));
+      allow update: if isValidId(roleId) &&
         isValidRole(incoming()) &&
         incoming().createdAt == existing().createdAt &&
-        (isSedeAdmin() || getUserDoc().permissions.manageRoles == true);
+        (isSedeAdmin() ||
+          (perm('manageRoles') &&
+           existing().get('congregationId', '') != '' &&
+           incoming().get('congregationId', '') == existing().congregationId &&
+           canAccessCongregation(existing().congregationId)));
       allow delete: if isSedeAdmin() && isValidId(roleId);
     }
 
@@ -440,103 +530,166 @@ service cloud.firestore {
       allow get: if isValidId(departmentId) && canAccessCongregation(existing().congregationId);
       allow list: if isActiveUser() && (
         isSedeAdmin() ||
-        (getUserDoc().role == 'supervisor' && (resource.data.congregationId in getUserDoc().supervisedCongregationIds)) ||
-        (getUserDoc().congregationId == resource.data.congregationId)
+        (getUserDoc().role == 'supervisor' && (resource.data.congregationId in getUserDoc().get('supervisedCongregationIds', []))) ||
+        (getUserDoc().get('congregationId', '') == resource.data.congregationId)
       );
       allow create: if isValidId(departmentId) &&
         isValidDepartment(incoming()) &&
         canAccessCongregation(incoming().congregationId) &&
-        (isSedeAdmin() || getUserDoc().permissions.manageDepartments == true);
+        (isSedeAdmin() || perm('manageDepartments'));
       allow update: if isValidId(departmentId) &&
         isValidDepartment(incoming()) &&
         incoming().createdAt == existing().createdAt &&
+        incoming().congregationId == existing().congregationId &&
         canAccessCongregation(existing().congregationId) &&
-        (isSedeAdmin() || getUserDoc().permissions.manageDepartments == true);
+        (isSedeAdmin() || perm('manageDepartments'));
       allow delete: if isSedeAdmin() && isValidId(departmentId);
     }
 
     match /transactions/{transactionId} {
-      allow get: if isValidId(transactionId) && canAccessCongregation(existing().congregationId);
-      allow list: if isActiveUser() && (
+      allow get: if isValidId(transactionId) &&
+        canAccessCongregation(existing().congregationId) &&
+        (isSedeAdmin() || perm('viewFinance'));
+      allow list: if (isSedeAdmin() || perm('viewFinance')) && (
         isSedeAdmin() ||
-        (getUserDoc().role == 'supervisor' && (resource.data.congregationId in getUserDoc().supervisedCongregationIds)) ||
-        (getUserDoc().congregationId == resource.data.congregationId)
+        (getUserDoc().role == 'supervisor' && (resource.data.congregationId in getUserDoc().get('supervisedCongregationIds', []))) ||
+        (getUserDoc().get('congregationId', '') == resource.data.congregationId)
       );
       allow create: if isValidId(transactionId) &&
         isValidTransaction(incoming()) &&
-        incoming().createdByUid == request.auth.uid &&
+        isOptionalReceipt(incoming(), 'receiptUrl') &&
+        incoming().createdByUid == uid() &&
+        incoming().createdByName == getUserDoc().name &&
+        incoming().reversed == false &&
+        !incoming().keys().hasAny(['reversalReason', 'reversedByName', 'reversedAt']) &&
+        dateMatchesPeriod(incoming()) &&
         canAccessCongregation(incoming().congregationId) &&
-        (isSedeAdmin() || getUserDoc().permissions.createFinance == true);
+        (isSedeAdmin() || perm('createFinance')) &&
+        periodOpen(incoming().congregationId, incoming().year, incoming().month);
+      // Depois de criado, só: (a) estornar uma vez, com motivo; ou
+      // (b) anexar o comprovante que faltava. Sempre com o período aberto.
       allow update: if isValidId(transactionId) &&
         isValidTransaction(incoming()) &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().createdByUid == existing().createdByUid &&
+        isOptionalReceipt(incoming(), 'receiptUrl') &&
         canAccessCongregation(existing().congregationId) &&
-        (isSedeAdmin() || getUserDoc().permissions.createFinance == true);
-      allow delete: if isSedeAdmin() && isValidId(transactionId);
+        (isSedeAdmin() || perm('createFinance')) &&
+        existing().reversed == false &&
+        periodOpen(existing().congregationId, existing().year, existing().month) &&
+        (
+          (incoming().reversed == true &&
+            changed().hasOnly(['reversed', 'reversalReason', 'reversedByName', 'reversedAt', 'updatedAt']) &&
+            incoming().get('reversalReason', '').size() >= 3 &&
+            incoming().reversedByName == getUserDoc().name) ||
+          (existing().get('receiptUrl', '') == '' &&
+            changed().hasOnly(['receiptUrl', 'receiptName', 'updatedAt']))
+        );
+      // Lançamento financeiro não se apaga: corrige-se por estorno.
+      allow delete: if false;
     }
 
     match /accountability/{reportId} {
-      allow get: if isValidId(reportId) && canAccessCongregation(existing().congregationId);
-      allow list: if isActiveUser() && (
-        isSedeAdmin() ||
-        (getUserDoc().role == 'supervisor' && (resource.data.congregationId in getUserDoc().supervisedCongregationIds)) ||
-        (getUserDoc().congregationId == resource.data.congregationId)
-      );
-      allow create: if isValidId(reportId) &&
-        isValidAccountability(incoming()) &&
-        canAccessCongregation(incoming().congregationId) &&
-        (isSedeAdmin() || getUserDoc().permissions.createFinance == true || getUserDoc().permissions.approveAccountability == true);
-      allow update: if isValidId(reportId) &&
-        isValidAccountability(incoming()) &&
-        incoming().createdAt == existing().createdAt &&
+      function historyAppended() {
+        let oldH = existing().get('history', []);
+        let newH = incoming().get('history', []);
+        return newH.size() == oldH.size() + 1 &&
+          newH[0:oldH.size()] == oldH &&
+          newH[oldH.size()].userUid == uid() &&
+          newH[oldH.size()].status == incoming().status;
+      }
+      function reviewOk() {
+        return uid() != existing().get('submittedByUid', '') &&
+          incoming().reviewedByUid == uid() &&
+          incoming().reviewedByName == getUserDoc().name &&
+          changed().hasOnly(['status', 'reviewedByUid', 'reviewedByName', 'reviewedAt', 'justification', 'history', 'updatedAt']) &&
+          (incoming().status != 'Devolvida' || incoming().get('justification', '').size() >= 5);
+      }
+      function canReview(congId) {
+        return isSedeAdmin() || isSupervisorFor(congId) ||
+          (perm('approveAccountability') && canAccessCongregation(congId));
+      }
+
+      allow get: if isValidId(reportId) &&
         canAccessCongregation(existing().congregationId) &&
+        (isSedeAdmin() || perm('viewFinance') || perm('approveAccountability'));
+      allow list: if (isSedeAdmin() || perm('viewFinance') || perm('approveAccountability')) && (
+        isSedeAdmin() ||
+        (getUserDoc().role == 'supervisor' && (resource.data.congregationId in getUserDoc().get('supervisedCongregationIds', []))) ||
+        (getUserDoc().get('congregationId', '') == resource.data.congregationId)
+      );
+      allow create: if isValidAccountability(incoming()) &&
+        reportId == incoming().congregationId + '_' + string(incoming().year) + '_' + string(incoming().month) &&
+        canAccessCongregation(incoming().congregationId) &&
+        (isSedeAdmin() || perm('createFinance')) &&
+        incoming().status == 'Enviada' &&
+        incoming().submittedByUid == uid() &&
+        incoming().submittedByName == getUserDoc().name &&
+        !incoming().keys().hasAny(['reviewedByUid', 'reviewedByName', 'reviewedAt']) &&
+        incoming().balance == incoming().totalIncome - incoming().totalExpense &&
+        incoming().get('history', []).size() == 1 &&
+        incoming().history[0].userUid == uid();
+      allow update: if isValidAccountability(incoming()) &&
+        canAccessCongregation(existing().congregationId) &&
+        incoming().congregationId == existing().congregationId &&
+        incoming().month == existing().month &&
+        incoming().year == existing().year &&
+        incoming().createdAt == existing().createdAt &&
+        historyAppended() &&
         (
-          // Approval or return by supervisor/sede (must NOT be the submitter!)
-          (
-            (incoming().status == 'Aprovada pelo supervisor' || incoming().status == 'Devolvida' || incoming().status == 'Recebida pela sede' || incoming().status == 'Em análise') &&
-            request.auth.uid != existing().submittedByUid &&
-            (isSedeAdmin() || isSupervisorFor(existing().congregationId) || getUserDoc().permissions.approveAccountability == true)
-          ) ||
-          // Submission or editing by treasurer/local admin
-          (
-            (incoming().status == 'Em preenchimento' || incoming().status == 'Enviada') &&
-            (isSedeAdmin() || getUserDoc().permissions.createFinance == true)
-          )
+          // Tesouraria reenvia depois de corrigir.
+          (existing().status in ['Em preenchimento', 'Devolvida'] &&
+            incoming().status == 'Enviada' &&
+            (isSedeAdmin() || perm('createFinance')) &&
+            incoming().submittedByUid == uid() &&
+            incoming().submittedByName == getUserDoc().name &&
+            incoming().balance == incoming().totalIncome - incoming().totalExpense &&
+            changed().hasOnly(['status', 'totalIncome', 'totalExpense', 'balance', 'submittedByUid', 'submittedByName', 'submittedAt', 'history', 'updatedAt'])) ||
+          // Supervisor/aprovador analisa (nunca quem enviou).
+          (existing().status in ['Enviada', 'Em análise'] &&
+            incoming().status in ['Em análise', 'Devolvida', 'Aprovada pelo supervisor'] &&
+            canReview(existing().congregationId) &&
+            reviewOk()) ||
+          // Sede recebe ou devolve o que o supervisor aprovou.
+          (existing().status == 'Aprovada pelo supervisor' &&
+            incoming().status in ['Recebida pela sede', 'Devolvida'] &&
+            isSedeAdmin() &&
+            reviewOk())
         );
-      allow delete: if isSedeAdmin() && isValidId(reportId);
+      allow delete: if false;
     }
 
     match /events/{eventId} {
       allow get: if isValidId(eventId) && canAccessCongregation(existing().congregationId);
       allow list: if isActiveUser() && (
         isSedeAdmin() ||
-        (getUserDoc().role == 'supervisor' && (resource.data.congregationId in getUserDoc().supervisedCongregationIds)) ||
-        (getUserDoc().congregationId == resource.data.congregationId)
+        (getUserDoc().role == 'supervisor' && (resource.data.congregationId in getUserDoc().get('supervisedCongregationIds', []))) ||
+        (getUserDoc().get('congregationId', '') == resource.data.congregationId)
       );
       allow create: if isValidId(eventId) &&
         isValidEvent(incoming()) &&
         canAccessCongregation(incoming().congregationId) &&
-        (isSedeAdmin() || getUserDoc().permissions.manageEvents == true);
+        (isSedeAdmin() || perm('manageEvents'));
       allow update: if isValidId(eventId) &&
         isValidEvent(incoming()) &&
         incoming().createdAt == existing().createdAt &&
+        incoming().congregationId == existing().congregationId &&
         canAccessCongregation(existing().congregationId) &&
-        (isSedeAdmin() || getUserDoc().permissions.manageEvents == true);
+        (isSedeAdmin() || perm('manageEvents'));
       allow delete: if isValidId(eventId) &&
         canAccessCongregation(existing().congregationId) &&
-        (isSedeAdmin() || getUserDoc().permissions.manageEvents == true);
+        (isSedeAdmin() || perm('manageEvents'));
     }
 
     match /auditLogs/{logId} {
-      allow get: if isValidId(logId) && (isSedeAdmin() || (isActiveUser() && getUserDoc().permissions.viewAudit == true));
-      allow list: if isSedeAdmin() || (isActiveUser() && getUserDoc().permissions.viewAudit == true);
-      allow create: if isSignedIn() &&
-        isVerifiedEmail() &&
+      allow get, list: if isSedeAdmin() || perm('viewAudit');
+      // Só usuário ativo, em nome próprio, com a hora do servidor.
+      allow create: if isActiveUser() &&
         isValidId(logId) &&
         isValidAuditLog(incoming()) &&
-        incoming().userId == request.auth.uid;
-      // Immutable audit log: never allow update or delete
+        incoming().userId == uid() &&
+        incoming().userName == getUserDoc().name &&
+        incoming().get('userEmail', '') in ['', getUserDoc().email] &&
+        incoming().serverTime == request.time;
+      // Imutável: nunca alterar nem apagar.
       allow update, delete: if false;
     }
   }

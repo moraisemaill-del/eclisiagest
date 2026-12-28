@@ -72,18 +72,29 @@ const MainAppShell: React.FC = () => {
       return;
     }
 
+    // Só assina o que o perfil pode ver (as regras do Firestore também exigem isso).
+    const canViewMembers = isSedeAdmin || hasPermission('viewMembers');
+    const canViewFinance = isSedeAdmin || hasPermission('viewFinance');
+    const canViewAccountability =
+      canViewFinance || hasPermission('approveAccountability');
+
     const unsubs = [
       subscribeCongregations(userProfile, setCongregations),
-      subscribeSupervisors(setSupervisors),
-      subscribeMembers(userProfile, setMembers),
+      subscribeSupervisors(userProfile, setSupervisors),
       subscribeRoles(setRoles),
       subscribeDepartments(userProfile, setDepartments),
-      subscribeTransactions(userProfile, setTransactions),
-      subscribeAccountability(userProfile, setAccountability),
       subscribeEvents(userProfile, setEvents),
     ];
+    if (canViewMembers) unsubs.push(subscribeMembers(userProfile, setMembers));
+    else setMembers([]);
+    if (canViewFinance) unsubs.push(subscribeTransactions(userProfile, setTransactions));
+    else setTransactions([]);
+    if (canViewAccountability)
+      unsubs.push(subscribeAccountability(userProfile, setAccountability));
+    else setAccountability([]);
 
-    if (isSedeAdmin || hasPermission('manageUsers')) {
+    // Usuários e convites: somente a Sede (coerente com as regras).
+    if (isSedeAdmin) {
       unsubs.push(subscribeUsers(setUsers));
       unsubs.push(subscribeUserInvites(setInvites));
     }

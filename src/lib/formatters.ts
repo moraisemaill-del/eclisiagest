@@ -80,8 +80,30 @@ export function generateId(prefix = 'id'): string {
   return `${prefix}_${ts}_${rand}`;
 }
 
-export function readFileAsDataUrl(file: File, maxSizeKB = 350): Promise<string> {
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+const RECEIPT_TYPES = [...IMAGE_TYPES, 'application/pdf'];
+
+/**
+ * Lê o arquivo como data URL. Aceita só imagens PNG/JPEG/WEBP
+ * (e PDF quando allowPdf = true), iguais às permitidas pelas regras do banco.
+ */
+export function readFileAsDataUrl(
+  file: File,
+  maxSizeKB = 350,
+  allowPdf = false
+): Promise<string> {
   return new Promise((resolve, reject) => {
+    const allowed = allowPdf ? RECEIPT_TYPES : IMAGE_TYPES;
+    if (!allowed.includes(file.type)) {
+      reject(
+        new Error(
+          allowPdf
+            ? 'Formato não aceito. Envie imagem PNG, JPG, WEBP ou um PDF.'
+            : 'Formato não aceito. Envie imagem PNG, JPG ou WEBP.'
+        )
+      );
+      return;
+    }
     if (file.size > maxSizeKB * 1024) {
       reject(
         new Error(

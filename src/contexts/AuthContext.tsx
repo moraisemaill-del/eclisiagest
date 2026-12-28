@@ -7,8 +7,10 @@ import {
   createUserWithEmailAndPassword,
   updateProfile,
   signOut,
+  sendEmailVerification,
+  reload,
 } from 'firebase/auth';
-import { auth, googleAuthProvider } from '../lib/firebase.ts';
+import { auth, googleAuthProvider, isDesktopApp } from '../lib/firebase.ts';
 import {
   Institution,
   UserProfile,
@@ -33,6 +35,9 @@ interface AuthContextValue {
   signInWithEmail: (email: string, password: string) => Promise<void>;
   registerWithEmail: (email: string, password: string, name?: string) => Promise<void>;
   logout: () => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
+  checkEmailVerified: () => Promise<void>;
+  isDesktop: boolean;
   refreshState: () => Promise<void>;
   isSedeAdmin: boolean;
   hasPermission: (perm: keyof UserPermissions) => boolean;
@@ -70,35 +75,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       setIsInitialized(inst !== null);
 
       let profile = await getUserProfileByUid(user.uid);
-      if (!profile && user.email) {
+      // Convite só pode ser resgatado com o e-mail confirmado (evita que outra
+      // pessoa crie uma conta com o e-mail do convidado e tome o perfil).
+      if (!profile && user.email && user.emailVerified) {
         profile = await claimUserInviteIfExists(user.uid, user.email);
       }
 
+      // Segurança: ninguém vira administrador sozinho. Sem perfil e sem convite
+      // válido, o acesso fica bloqueado até a Sede cadastrar/convidar a pessoa.
       if (!profile && inst !== null) {
-        const { doc: fsDoc, setDoc: fsSetDoc } = await import(
-          'firebase/firestore'
-        );
-        const { db: fsDb } = await import('../lib/firebase.ts');
-        const { DEFAULT_PERMISSIONS_BY_ROLE } = await import(
-          '../types/index.ts'
-        );
-        const now = new Date().toISOString();
-        const fallbackName =
-          user.displayName ||
-          (user.email ? user.email.split('@')[0] : 'Administrador');
-        const bootstrapped: Omit<UserProfile, 'id'> = {
-          uid: user.uid,
-          name: fallbackName,
-          email: (user.email || '').toLowerCase(),
-          phone: '',
-          role: 'administrador_geral',
-          permissions: DEFAULT_PERMISSIONS_BY_ROLE.administrador_geral,
-          active: true,
-          createdAt: now,
-          updatedAt: now,
-        };
-        await fsSetDoc(fsDoc(fsDb, 'users', user.uid), bootstrapped);
-        profile = { id: user.uid, ...bootstrapped };
+        if (!user.emailVerified) {
+          setAuthError(
+            'Confirme o seu e-mail antes de entrar: abra o link que enviamos para a sua caixa de entrada e depois clique em "Já confirmei".'
+          );
+        } else {
+          setAuthError(
+            'Acesso não autorizado: não há convite ativo para este e-mail. Peça à Sede Geral para cadastrar você no sistema.'
+          );
+        }
       }
 
       setUserProfile(profile);
@@ -138,6 +132,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     if (signingIn) return;
     setSigningIn(true);
     setAuthError(null);
+    if (isDesktopApp) {
+      setAuthError(
+        'No programa desktop o acesso é feito com e-mail e senha. Se a sua conta foi criada com o Google, use "Esqueci a senha" para definir uma senha.'
+      );
+      setSigningIn(false);
+      return;
+    }
     try {
       await signInWithPopup(auth, googleAuthProvider);
     } catch (err: any) {
@@ -148,9 +149,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
       console.error('Erro no login Google:', err);
-      setAuthError(
-        err?.message || 'Falha ao autenticar com o Google. Tente novamente.'
-      );
+      setAuthError('Falha ao autenticar com o Google. Tente novamente.');
     } finally {
       setSigningIn(false);
     }
@@ -173,10 +172,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         err?.code === 'auth/wrong-password'
       ) {
         setAuthError(
-          'E-mail ou senha inválidos, ou conta ainda não criada. Se for seu primeiro acesso com este e-mail, selecione "Primeiro Acesso".'
+          'E-mail ou senha inválidos, ou conta ainda não criada. Se for seu primeiro acesso com este e-mail, use a aba "Criar Conta".'
         );
       } else {
-        setAuthError(err?.message || 'Falha ao autenticar com e-mail e senha.');
+        setAuthError('Falha ao autenticar com e-mail e senha.');
       }
     } finally {
       setSigningIn(false);
@@ -200,6 +199,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       if (name && name.trim()) {
         await updateProfile(cred.user, { displayName: name.trim() });
       }
+      await sendEmailVerification(cred.user);
     } catch (err: any) {
       if (err?.code === 'auth/operation-not-allowed') {
         setAuthError(
@@ -212,7 +212,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       } else if (err?.code === 'auth/weak-password') {
         setAuthError('A senha deve ter pelo menos 6 caracteres.');
       } else {
-        setAuthError(err?.message || 'Falha ao criar conta.');
+        setAuthError('Falha ao criar conta.');
       }
     } finally {
       setSigningIn(false);
@@ -243,7 +243,47 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     setInstitution(null);
     setIsInitialized(null);
     await signOut(auth);
+    // No desktop, apaga também os dados de sessão guardados no disco.
+    try {
+      await window.ecclesiaDesktop?.clearSession?.();
+    } catch {
+      // sem efeito fora do desktop
+    }
   };
+
+  const resendVerificationEmail = async () => {
+    if (!auth.currentUser) return;
+    await sendEmailVerification(auth.currentUser);
+  };
+
+  const checkEmailVerified = async () => {
+    if (!auth.currentUser) return;
+    await reload(auth.currentUser);
+    // Força um token novo, que já carrega email_verified = true para as regras.
+    await auth.currentUser.getIdToken(true);
+    setFirebaseUser(auth.currentUser);
+    await loadContextData(auth.currentUser);
+  };
+
+  // Encerra a sessão após 30 minutos sem uso (computadores compartilhados).
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const LIMIT_MS = 30 * 60 * 1000;
+    let timer = window.setTimeout(() => logoutRef.current(), LIMIT_MS);
+    const reset = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => logoutRef.current(), LIMIT_MS);
+    };
+    const events = ['mousemove', 'keydown', 'mousedown', 'wheel', 'touchstart'];
+    events.forEach((e) => window.addEventListener(e, reset, { passive: true }));
+    return () => {
+      window.clearTimeout(timer);
+      events.forEach((e) => window.removeEventListener(e, reset));
+    };
+  }, [firebaseUser]);
+
+  const logoutRef = useRef(logout);
+  logoutRef.current = logout;
 
   const refreshState = async () => {
     await loadContextData(firebaseUser);
@@ -285,6 +325,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         signInWithEmail,
         registerWithEmail,
         logout,
+        resendVerificationEmail,
+        checkEmailVerified,
+        isDesktop: isDesktopApp,
         refreshState,
         isSedeAdmin,
         hasPermission,

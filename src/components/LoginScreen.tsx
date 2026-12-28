@@ -11,9 +11,12 @@ import {
   FileCheck2,
   Users,
   User as UserIcon,
-  Sparkles,
+  MailCheck,
+  KeyRound,
 } from 'lucide-react';
+import { sendPasswordResetEmail } from 'firebase/auth';
 import { useAuth } from '../contexts/AuthContext.tsx';
+import { auth } from '../lib/firebase.ts';
 
 export const LoginScreen: React.FC = () => {
   const {
@@ -27,7 +30,27 @@ export const LoginScreen: React.FC = () => {
     signInWithEmail,
     registerWithEmail,
     logout,
+    resendVerificationEmail,
+    checkEmailVerified,
+    isDesktop,
   } = useAuth();
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  const handleForgotPassword = async () => {
+    setInfoMsg(null);
+    if (!email.trim()) {
+      setInfoMsg('Digite o seu e-mail no campo acima e clique de novo em "Esqueci a senha".');
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+    } catch {
+      // Não revela se o e-mail existe ou não.
+    }
+    setInfoMsg('Se este e-mail estiver cadastrado, você receberá um link para criar uma nova senha.');
+  };
+
+  const needsVerification = Boolean(firebaseUser && !firebaseUser.emailVerified && !userProfile);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -47,11 +70,6 @@ export const LoginScreen: React.FC = () => {
     } else {
       await signInWithEmail(email, password);
     }
-  };
-
-  const fillDefaultTestCredentials = () => {
-    setEmail('suaigreja@gmail.com');
-    setPassword('deuso++');
   };
 
   return (
@@ -152,21 +170,64 @@ export const LoginScreen: React.FC = () => {
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <p>{authError}</p>
-                {authError.includes('Console do Firebase') && (
-                  <a
-                    href="https://console.firebase.google.com/project/p-key-hdlipt0dknss/authentication/providers"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-block font-semibold text-[#1565C0] underline"
-                  >
-                    Abrir Authentication no Console do Firebase
-                  </a>
-                )}
               </div>
             </div>
           )}
 
-          {isUnauthorizedUser ? (
+          {infoMsg && (
+            <div className="p-3.5 rounded-lg bg-[#EAF3FF] border border-[#1565C0]/20 text-xs text-[#0D2B4F]">
+              {infoMsg}
+            </div>
+          )}
+
+          {firebaseUser && needsVerification ? (
+            <div className="space-y-4">
+              <div className="p-4 rounded-lg bg-[#EAF3FF] border border-[#1565C0]/20 text-sm text-[#172B4D] space-y-2">
+                <p className="font-semibold text-[#0D2B4F] flex items-center gap-2">
+                  <MailCheck className="w-4 h-4 text-[#1565C0]" />
+                  Confirme o seu e-mail
+                </p>
+                <p className="text-xs text-[#64748B] leading-relaxed">
+                  Enviamos um link de confirmação para{' '}
+                  <span className="font-medium text-[#172B4D]">{firebaseUser.email}</span>.
+                  Abra o e-mail, clique no link e depois volte aqui.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={signingIn}
+                onClick={async () => {
+                  setInfoMsg(null);
+                  await checkEmailVerified();
+                }}
+                className="w-full py-2.5 px-4 rounded-lg bg-[#1565C0] hover:bg-[#1976D2] text-white font-medium text-sm flex items-center justify-center gap-2 cursor-pointer"
+              >
+                Já confirmei
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await resendVerificationEmail();
+                    setInfoMsg('E-mail de confirmação reenviado.');
+                  } catch {
+                    setInfoMsg('Aguarde alguns minutos antes de pedir outro e-mail.');
+                  }
+                }}
+                className="w-full py-2 px-4 rounded-lg border border-[#E2E8F0] text-xs font-medium text-[#172B4D] hover:bg-[#F5F8FC] cursor-pointer"
+              >
+                Reenviar e-mail de confirmação
+              </button>
+              <button
+                type="button"
+                onClick={logout}
+                className="w-full py-2 px-4 rounded-lg text-xs font-medium text-[#64748B] hover:text-[#172B4D] flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                Sair
+              </button>
+            </div>
+          ) : isUnauthorizedUser ? (
             <div className="space-y-4">
               <div className="p-4 rounded-lg bg-[#EAF3FF] border border-[#1565C0]/20 text-sm text-[#172B4D] space-y-2">
                 <p className="font-semibold text-[#0D2B4F]">
@@ -201,11 +262,14 @@ export const LoginScreen: React.FC = () => {
                   Acessar o Painel
                 </h2>
                 <p className="text-xs text-[#64748B] mt-1">
-                  Entre rapidamente com sua conta Google ou utilize e-mail e
-                  senha.
+                  {isDesktop
+                    ? 'Entre com o e-mail e a senha cadastrados pela Sede.'
+                    : 'Entre rapidamente com sua conta Google ou utilize e-mail e senha.'}
                 </p>
               </div>
 
+              {!isDesktop && (
+                <>
               <button
                 type="button"
                 disabled={signingIn}
@@ -223,6 +287,9 @@ export const LoginScreen: React.FC = () => {
                 </span>
                 <div className="grow border-t border-[#E2E8F0]" />
               </div>
+
+                </>
+              )}
 
               {/* Mode Switcher */}
               <div className="grid grid-cols-2 p-1 bg-[#F5F8FC] border border-[#E2E8F0] rounded-lg text-xs font-medium">
@@ -318,14 +385,17 @@ export const LoginScreen: React.FC = () => {
                     : 'Entrar com E-mail e Senha'}
                 </button>
 
-                <button
-                  type="button"
-                  onClick={fillDefaultTestCredentials}
-                  className="w-full py-2 px-3 rounded-lg bg-[#F5F8FC] hover:bg-[#EAF3FF] border border-[#E2E8F0] text-[11px] font-medium text-[#0D2B4F] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[#1565C0]" />
-                  Preencher Acesso Padrão (suaigreja@gmail.com)
-                </button>
+                {!isRegisterMode && (
+                  <button
+                    type="button"
+                    onClick={handleForgotPassword}
+                    className="w-full py-1.5 text-[11px] font-medium text-[#1565C0] hover:underline flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    Esqueci a senha
+                  </button>
+                )}
+
               </form>
             </>
           )}

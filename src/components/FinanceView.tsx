@@ -8,7 +8,6 @@ import {
   TrendingUp,
   TrendingDown,
   AlertCircle,
-  Trash2,
   FileSpreadsheet,
 } from 'lucide-react';
 import {
@@ -23,7 +22,6 @@ import { useAuth } from '../contexts/AuthContext.tsx';
 import {
   createTransaction,
   reverseTransaction,
-  deleteTransaction,
 } from '../services/firestoreService.ts';
 import { exportReportToExcel } from '../services/exportService.ts';
 import {
@@ -33,7 +31,6 @@ import {
   readFileAsDataUrl,
 } from '../lib/formatters.ts';
 import { Modal } from './ui/Modal.tsx';
-import { ConfirmDeleteModal } from './ui/ConfirmDeleteModal.tsx';
 
 interface FinanceViewProps {
   transactions: FinancialTransaction[];
@@ -63,9 +60,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [reversalReason, setReversalReason] = useState('');
   const [previewReceipt, setPreviewReceipt] =
     useState<FinancialTransaction | null>(null);
-  const [deleteTarget, setDeleteTarget] =
-    useState<FinancialTransaction | null>(null);
-  const [deleting, setDeleting] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -147,7 +141,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const dataUrl = await readFileAsDataUrl(file, 350);
+      const dataUrl = await readFileAsDataUrl(file, 350, true);
       setReceiptUrl(dataUrl);
       setReceiptName(file.name);
       setError(null);
@@ -495,16 +489,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                             <RotateCcw className="w-4 h-4" />
                           </button>
                         )}
-                        {isSedeAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(t)}
-                            className="p-1.5 rounded-lg text-[#64748B] hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                            title="Excluir lançamento"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
                       </div>
                     </td>
                   </tr>
@@ -668,7 +652,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 {receiptName ? 'Alterar comprovante' : 'Anexar comprovante (Imagem/PDF até 350 KB)'}
                 <input
                   type="file"
-                  accept="image/*,application/pdf"
+                  accept="image/png,image/jpeg,image/webp,application/pdf"
                   onChange={handleReceiptUpload}
                   className="hidden"
                 />
@@ -793,34 +777,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         )}
       </Modal>
 
-      <ConfirmDeleteModal
-        isOpen={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
-        onConfirm={async () => {
-          if (!firebaseUser || !userProfile || !deleteTarget) return;
-          setDeleting(true);
-          try {
-            await deleteTransaction(deleteTarget, {
-              uid: firebaseUser.uid,
-              name: userProfile.name,
-              email: userProfile.email,
-            });
-            setDeleteTarget(null);
-          } finally {
-            setDeleting(false);
-          }
-        }}
-        title="Excluir Lançamento Financeiro"
-        itemName={
-          deleteTarget
-            ? `${deleteTarget.description} (${formatCurrency(
-                deleteTarget.amount
-              )})`
-            : ''
-        }
-        description="O lançamento será removido permanentemente do financeiro e a exclusão ficará registrada no Log de Auditoria."
-        loading={deleting}
-      />
     </div>
   );
 };

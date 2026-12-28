@@ -1,0 +1,14 @@
+EcclesiaGest - Sistema de Gestão Eclesiástica Multicongregacional
+
+Ao instalar e usar este programa, você concorda que:
+
+1. O acesso é pessoal e intransferível. Cada usuário recebe login próprio,
+   cadastrado ou convidado pela Sede Geral.
+2. Os dados de membros e da tesouraria são dados pessoais e financeiros
+   protegidos pela LGPD (Lei 13.709/2018). Use-os somente para as finalidades
+   da instituição.
+3. Todas as operações importantes ficam registradas no Log de Auditoria,
+   com usuário, data e hora.
+4. Não compartilhe a sua senha. Saia do sistema ao terminar de usar
+   computadores compartilhados (a sessão também se encerra sozinha após
+   30 minutos sem uso).

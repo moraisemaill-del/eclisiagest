@@ -248,7 +248,7 @@ export const InitialSetupWizard: React.FC = () => {
                     Selecionar imagem
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/png,image/jpeg,image/webp"
                       onChange={handleLogoUpload}
                       className="hidden"
                     />

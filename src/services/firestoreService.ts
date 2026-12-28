@@ -4,14 +4,14 @@ import {
   getDoc,
   getDocs,
   setDoc,
-  updateDoc,
-  deleteDoc,
   writeBatch,
   query,
   where,
   orderBy,
   onSnapshot,
+  serverTimestamp,
   Unsubscribe,
+  WriteBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase.ts';
 import { generateId } from '../lib/formatters.ts';
@@ -37,15 +37,14 @@ export interface AuditActor {
   email?: string;
 }
 
-export async function recordAuditLog(
+function buildAuditPayload(
   actor: AuditActor,
   action: string,
   module: string,
   details: string,
   targetId?: string
-): Promise<void> {
-  const id = generateId('audit');
-  const payload: Omit<AuditLog, 'id'> = {
+) {
+  return {
     userId: actor.uid,
     userName: actor.name,
     userEmail: actor.email || '',
@@ -54,9 +53,46 @@ export async function recordAuditLog(
     targetId: targetId || '',
     details: details.slice(0, 1000),
     createdAt: new Date().toISOString(),
+    // Hora do servidor: a regra exige serverTime == request.time,
+    // então o registro não pode ser retroagido pelo cliente.
+    serverTime: serverTimestamp(),
   };
+}
+
+/**
+ * Executa a operação e grava o log de auditoria no MESMO lote (writeBatch):
+ * ou as duas coisas acontecem, ou nenhuma. Assim a auditoria não fica opcional.
+ */
+async function commitAudited(
+  operation: (batch: WriteBatch) => void,
+  actor: AuditActor,
+  action: string,
+  module: string,
+  details: string,
+  targetId?: string
+): Promise<void> {
+  const batch = writeBatch(db);
+  operation(batch);
+  batch.set(
+    doc(db, 'auditLogs', generateId('audit')),
+    buildAuditPayload(actor, action, module, details, targetId)
+  );
+  await batch.commit();
+}
+
+/** Registro avulso (login, bootstrap, resgate de convite). Falha não interrompe o fluxo. */
+export async function recordAuditLog(
+  actor: AuditActor,
+  action: string,
+  module: string,
+  details: string,
+  targetId?: string
+): Promise<void> {
   try {
-    await setDoc(doc(db, 'auditLogs', id), payload);
+    await setDoc(
+      doc(db, 'auditLogs', generateId('audit')),
+      buildAuditPayload(actor, action, module, details, targetId)
+    );
   } catch (error) {
     console.error('Erro ao registrar auditoria:', error);
   }
@@ -118,11 +154,11 @@ export async function updateInstitution(
 ): Promise<void> {
   const now = new Date().toISOString();
   try {
-    await updateDoc(doc(db, 'institutions', 'main'), {
+    await commitAudited(
+      (b) => b.update(doc(db, 'institutions', 'main'), {
       ...data,
       updatedAt: now,
-    });
-    await recordAuditLog(
+    }),
       actor,
       'Atualização Institucional',
       'Configurações',
@@ -165,8 +201,17 @@ export async function claimUserInviteIfExists(
       updatedAt: now,
     };
 
-    await setDoc(doc(db, 'users', uid), newProfile);
-    await deleteDoc(doc(db, 'userInvites', normalizedEmail));
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users', uid), newProfile);
+    batch.delete(doc(db, 'userInvites', normalizedEmail));
+    await batch.commit();
+    await recordAuditLog(
+      { uid, name: newProfile.name, email: normalizedEmail },
+      'Ativação de Convite',
+      'Usuários e Permissões',
+      `Convite de "${newProfile.name}" (${newProfile.role}) aceito no primeiro acesso.`,
+      uid
+    );
     return { id: uid, ...newProfile };
   } catch (error) {
     console.error('Erro ao verificar convite de usuário:', error);
@@ -228,8 +273,8 @@ export async function createOrInviteUser(
   };
 
   try {
-    await setDoc(doc(db, 'userInvites', normalizedEmail), payload);
-    await recordAuditLog(
+    await commitAudited(
+      (b) => b.set(doc(db, 'userInvites', normalizedEmail), payload),
       actor,
       'Cadastro de Usuário',
       'Usuários e Permissões',
@@ -286,8 +331,8 @@ export async function createUserWithPasswordAdmin(
   };
 
   try {
-    await setDoc(doc(db, 'users', uid), payload);
-    await recordAuditLog(
+    await commitAudited(
+      (b) => b.set(doc(db, 'users', uid), payload),
       actor,
       'Criação Direta de Usuário',
       'Usuários e Permissões',
@@ -307,11 +352,11 @@ export async function updateUserProfile(
 ): Promise<void> {
   const col = isInvite ? 'userInvites' : 'users';
   try {
-    await updateDoc(doc(db, col, userId), {
+    await commitAudited(
+      (b) => b.update(doc(db, col, userId), {
       ...data,
       updatedAt: new Date().toISOString(),
-    });
-    await recordAuditLog(
+    }),
       actor,
       'Alteração de Permissões/Usuário',
       'Usuários e Permissões',
@@ -331,8 +376,8 @@ export async function deleteUserOrInvite(
 ): Promise<void> {
   const col = isInvite ? 'userInvites' : 'users';
   try {
-    await deleteDoc(doc(db, col, userId));
-    await recordAuditLog(
+    await commitAudited(
+      (b) => b.delete(doc(db, col, userId)),
       actor,
       'Remoção de Usuário',
       'Usuários e Permissões',
@@ -400,25 +445,25 @@ export async function saveCongregation(
   const id = existingId || generateId('cong');
   try {
     if (existingId) {
-      await updateDoc(doc(db, 'congregations', existingId), {
+      await commitAudited(
+      (b) => b.update(doc(db, 'congregations', existingId), {
         ...data,
         updatedAt: now,
-      });
-      await recordAuditLog(
-        actor,
+      }),
+      actor,
         'Edição de Congregação',
         'Congregações',
         `Congregação "${data.name}" (${data.code}) atualizada.`,
         existingId
       );
     } else {
-      await setDoc(doc(db, 'congregations', id), {
+      await commitAudited(
+      (b) => b.set(doc(db, 'congregations', id), {
         ...data,
         createdAt: now,
         updatedAt: now,
-      });
-      await recordAuditLog(
-        actor,
+      }),
+      actor,
         'Cadastro de Congregação',
         'Congregações',
         `Congregação "${data.name}" (${data.code}) cadastrada.`,
@@ -441,8 +486,8 @@ export async function deleteCongregation(
   actor: AuditActor
 ): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'congregations', congregationId));
-    await recordAuditLog(
+    await commitAudited(
+      (b) => b.delete(doc(db, 'congregations', congregationId)),
       actor,
       'Exclusão de Congregação',
       'Congregações',
@@ -461,17 +506,36 @@ export async function deleteCongregation(
 // --- Supervisors ---
 
 export function subscribeSupervisors(
+  userProfile: UserProfile,
   onData: (items: Supervisor[]) => void
 ): Unsubscribe {
+  const isSede =
+    userProfile.role === 'administrador_geral' ||
+    userProfile.role === 'presidente_geral';
+
+  // Dados pessoais de supervisores: a Sede vê todos; o supervisor vê só o próprio cadastro.
+  let q;
+  if (isSede) {
+    q = query(collection(db, 'supervisors'), orderBy('name', 'asc'));
+  } else if (userProfile.role === 'supervisor') {
+    q = query(
+      collection(db, 'supervisors'),
+      where('userUid', '==', userProfile.uid || userProfile.id)
+    );
+  } else {
+    onData([]);
+    return () => {};
+  }
+
   return onSnapshot(
-    query(collection(db, 'supervisors'), orderBy('name', 'asc')),
+    q,
     (snap) => {
-      onData(
-        snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<Supervisor, 'id'>),
-        }))
-      );
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<Supervisor, 'id'>),
+      }));
+      list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+      onData(list);
     },
     (err) => handleFirestoreError(err, OperationType.LIST, 'supervisors')
   );
@@ -486,25 +550,25 @@ export async function saveSupervisor(
   const id = existingId || generateId('sup');
   try {
     if (existingId) {
-      await updateDoc(doc(db, 'supervisors', existingId), {
+      await commitAudited(
+      (b) => b.update(doc(db, 'supervisors', existingId), {
         ...data,
         updatedAt: now,
-      });
-      await recordAuditLog(
-        actor,
+      }),
+      actor,
         'Edição de Supervisor',
         'Supervisores',
         `Supervisor "${data.name}" atualizado (${data.congregationIds.length} congregações vinculadas).`,
         existingId
       );
     } else {
-      await setDoc(doc(db, 'supervisors', id), {
+      await commitAudited(
+      (b) => b.set(doc(db, 'supervisors', id), {
         ...data,
         createdAt: now,
         updatedAt: now,
-      });
-      await recordAuditLog(
-        actor,
+      }),
+      actor,
         'Cadastro de Supervisor',
         'Supervisores',
         `Supervisor "${data.name}" cadastrado (${data.congregationIds.length} congregações vinculadas).`,
@@ -527,8 +591,8 @@ export async function deleteSupervisor(
   actor: AuditActor
 ): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'supervisors', supervisorId));
-    await recordAuditLog(
+    await commitAudited(
+      (b) => b.delete(doc(db, 'supervisors', supervisorId)),
       actor,
       'Exclusão de Supervisor',
       'Supervisores',
@@ -600,25 +664,25 @@ export async function saveMember(
   const id = existingId || generateId('mem');
   try {
     if (existingId) {
-      await updateDoc(doc(db, 'members', existingId), {
+      await commitAudited(
+      (b) => b.update(doc(db, 'members', existingId), {
         ...data,
         updatedAt: now,
-      });
-      await recordAuditLog(
-        actor,
+      }),
+      actor,
         'Edição de Membro',
         'Membros',
         `Cadastro do membro "${data.name}" atualizado.`,
         existingId
       );
     } else {
-      await setDoc(doc(db, 'members', id), {
+      await commitAudited(
+      (b) => b.set(doc(db, 'members', id), {
         ...data,
         createdAt: now,
         updatedAt: now,
-      });
-      await recordAuditLog(
-        actor,
+      }),
+      actor,
         'Cadastro de Membro',
         'Membros',
         `Membro "${data.name}" cadastrado.`,
@@ -656,13 +720,13 @@ export async function transferMember(
   const updatedHistory = [...(member.transferHistory || []), transferEntry];
 
   try {
-    await updateDoc(doc(db, 'members', member.id), {
+    await commitAudited(
+      (b) => b.update(doc(db, 'members', member.id), {
       congregationId: toCongregationId,
       status: 'Ativo',
       transferHistory: updatedHistory,
       updatedAt: now,
-    });
-    await recordAuditLog(
+    }),
       actor,
       'Transferência de Membro',
       'Membros',
@@ -680,8 +744,8 @@ export async function deleteMember(
   actor: AuditActor
 ): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'members', memberId));
-    await recordAuditLog(
+    await commitAudited(
+      (b) => b.delete(doc(db, 'members', memberId)),
       actor,
       'Exclusão de Membro',
       'Membros',
@@ -719,25 +783,25 @@ export async function saveRole(
   const id = existingId || generateId('role');
   try {
     if (existingId) {
-      await updateDoc(doc(db, 'roles', existingId), {
+      await commitAudited(
+      (b) => b.update(doc(db, 'roles', existingId), {
         ...data,
         updatedAt: now,
-      });
-      await recordAuditLog(
-        actor,
+      }),
+      actor,
         'Edição de Cargo',
         'Cargos',
         `Cargo "${data.name}" atualizado.`,
         existingId
       );
     } else {
-      await setDoc(doc(db, 'roles', id), {
+      await commitAudited(
+      (b) => b.set(doc(db, 'roles', id), {
         ...data,
         createdAt: now,
         updatedAt: now,
-      });
-      await recordAuditLog(
-        actor,
+      }),
+      actor,
         'Cadastro de Cargo',
         'Cargos',
         `Cargo "${data.name}" cadastrado.`,
@@ -760,8 +824,8 @@ export async function deleteRole(
   actor: AuditActor
 ): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'roles', roleId));
-    await recordAuditLog(
+    await commitAudited(
+      (b) => b.delete(doc(db, 'roles', roleId)),
       actor,
       'Exclusão de Cargo',
       'Cargos',
@@ -829,25 +893,25 @@ export async function saveDepartment(
   const id = existingId || generateId('dept');
   try {
     if (existingId) {
-      await updateDoc(doc(db, 'departments', existingId), {
+      await commitAudited(
+      (b) => b.update(doc(db, 'departments', existingId), {
         ...data,
         updatedAt: now,
-      });
-      await recordAuditLog(
-        actor,
+      }),
+      actor,
         'Edição de Departamento',
         'Departamentos',
         `Departamento "${data.name}" atualizado.`,
         existingId
       );
     } else {
-      await setDoc(doc(db, 'departments', id), {
+      await commitAudited(
+      (b) => b.set(doc(db, 'departments', id), {
         ...data,
         createdAt: now,
         updatedAt: now,
-      });
-      await recordAuditLog(
-        actor,
+      }),
+      actor,
         'Cadastro de Departamento',
         'Departamentos',
         `Departamento "${data.name}" cadastrado.`,
@@ -870,8 +934,8 @@ export async function deleteDepartment(
   actor: AuditActor
 ): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'departments', departmentId));
-    await recordAuditLog(
+    await commitAudited(
+      (b) => b.delete(doc(db, 'departments', departmentId)),
       actor,
       'Exclusão de Departamento',
       'Departamentos',
@@ -941,13 +1005,13 @@ export async function createTransaction(
   const now = new Date().toISOString();
   const id = generateId('fin');
   try {
-    await setDoc(doc(db, 'transactions', id), {
+    await commitAudited(
+      (b) => b.set(doc(db, 'transactions', id), {
       ...data,
       reversed: false,
       createdAt: now,
       updatedAt: now,
-    });
-    await recordAuditLog(
+    }),
       actor,
       'Lançamento Financeiro',
       'Financeiro',
@@ -970,14 +1034,14 @@ export async function reverseTransaction(
   }
   const now = new Date().toISOString();
   try {
-    await updateDoc(doc(db, 'transactions', transaction.id), {
+    await commitAudited(
+      (b) => b.update(doc(db, 'transactions', transaction.id), {
       reversed: true,
       reversalReason: reason.trim(),
       reversedByName: actor.name,
       reversedAt: now,
       updatedAt: now,
-    });
-    await recordAuditLog(
+    }),
       actor,
       'Estorno Financeiro',
       'Financeiro',
@@ -988,32 +1052,6 @@ export async function reverseTransaction(
     handleFirestoreError(
       error,
       OperationType.UPDATE,
-      `transactions/${transaction.id}`
-    );
-  }
-}
-
-export async function deleteTransaction(
-  transaction: FinancialTransaction,
-  actor: AuditActor
-): Promise<void> {
-  try {
-    await deleteDoc(doc(db, 'transactions', transaction.id));
-    await recordAuditLog(
-      actor,
-      'Exclusão Financeira',
-      'Financeiro',
-      `Lançamento "${transaction.description}" (${
-        transaction.type === 'entrada' ? 'Entrada' : 'Despesa'
-      } - ${transaction.category}, R$ ${transaction.amount.toFixed(
-        2
-      )}) excluído do sistema.`,
-      transaction.id
-    );
-  } catch (error) {
-    handleFirestoreError(
-      error,
-      OperationType.DELETE,
       `transactions/${transaction.id}`
     );
   }
@@ -1105,37 +1143,25 @@ export async function submitAccountabilityReport(
     },
   ];
 
+  const ref = doc(db, 'accountability', id);
+  const submission = {
+    status: 'Enviada' as AccountabilityStatus,
+    totalIncome,
+    totalExpense,
+    balance,
+    submittedByUid: actor.uid,
+    submittedByName: actor.name,
+    submittedAt: now,
+    history,
+    updatedAt: now,
+  };
+
   try {
-    if (existingReport) {
-      await updateDoc(doc(db, 'accountability', id), {
-        status: 'Enviada',
-        totalIncome,
-        totalExpense,
-        balance,
-        submittedByUid: actor.uid,
-        submittedByName: actor.name,
-        submittedAt: now,
-        history,
-        updatedAt: now,
-      });
-    } else {
-      await setDoc(doc(db, 'accountability', id), {
-        congregationId,
-        month,
-        year,
-        status: 'Enviada',
-        totalIncome,
-        totalExpense,
-        balance,
-        submittedByUid: actor.uid,
-        submittedByName: actor.name,
-        submittedAt: now,
-        history,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-    await recordAuditLog(
+    await commitAudited(
+      (b) =>
+        existingReport
+          ? b.update(ref, submission)
+          : b.set(ref, { congregationId, month, year, ...submission, createdAt: now }),
       actor,
       'Envio de Prestação de Contas',
       'Prestação de Contas',
@@ -1181,7 +1207,8 @@ export async function reviewAccountabilityReport(
   ];
 
   try {
-    await updateDoc(doc(db, 'accountability', report.id), {
+    await commitAudited(
+      (b) => b.update(doc(db, 'accountability', report.id), {
       status: newStatus,
       reviewedByUid: actor.uid,
       reviewedByName: actor.name,
@@ -1189,8 +1216,7 @@ export async function reviewAccountabilityReport(
       justification: justification.trim(),
       history,
       updatedAt: now,
-    });
-    await recordAuditLog(
+    }),
       actor,
       `Prestação ${newStatus}`,
       'Prestação de Contas',
@@ -1202,29 +1228,6 @@ export async function reviewAccountabilityReport(
       error,
       OperationType.UPDATE,
       `accountability/${report.id}`
-    );
-  }
-}
-
-export async function deleteAccountabilityReport(
-  reportId: string,
-  label: string,
-  actor: AuditActor
-): Promise<void> {
-  try {
-    await deleteDoc(doc(db, 'accountability', reportId));
-    await recordAuditLog(
-      actor,
-      'Exclusão de Prestação de Contas',
-      'Prestação de Contas',
-      `Prestação de contas "${label}" excluída do sistema.`,
-      reportId
-    );
-  } catch (error) {
-    handleFirestoreError(
-      error,
-      OperationType.DELETE,
-      `accountability/${reportId}`
     );
   }
 }
@@ -1285,25 +1288,25 @@ export async function saveEvent(
   const id = existingId || generateId('evt');
   try {
     if (existingId) {
-      await updateDoc(doc(db, 'events', existingId), {
+      await commitAudited(
+      (b) => b.update(doc(db, 'events', existingId), {
         ...data,
         updatedAt: now,
-      });
-      await recordAuditLog(
-        actor,
+      }),
+      actor,
         'Edição de Evento',
         'Eventos',
         `Evento "${data.name}" (${data.date}) atualizado.`,
         existingId
       );
     } else {
-      await setDoc(doc(db, 'events', id), {
+      await commitAudited(
+      (b) => b.set(doc(db, 'events', id), {
         ...data,
         createdAt: now,
         updatedAt: now,
-      });
-      await recordAuditLog(
-        actor,
+      }),
+      actor,
         'Cadastro de Evento',
         'Eventos',
         `Evento "${data.name}" (${data.date}) agendado.`,
@@ -1326,8 +1329,8 @@ export async function deleteEvent(
   actor: AuditActor
 ): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'events', eventId));
-    await recordAuditLog(
+    await commitAudited(
+      (b) => b.delete(doc(db, 'events', eventId)),
       actor,
       'Exclusão de Evento',
       'Eventos',
